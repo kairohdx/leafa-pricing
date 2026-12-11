@@ -2,6 +2,7 @@ from typing import Annotated
 from uuid import UUID
 from pydantic import Field, AwareDatetime
 from app.schemas import Schema, Patch, TenantRead, Quantity, Name, Code
+from app.modules.production.schemas import ProductProductionStageRead
 
 class ProductMaterialCreate(Schema):
     material_id: UUID
@@ -34,3 +35,4 @@ class ProductSummary(ProductCreate, TenantRead):
 
 class ProductRead(ProductSummary):
     materials: list[ProductMaterialRead] = Field(default_factory=list)
+    production_stages: list[ProductProductionStageRead] = Field(default_factory=list)

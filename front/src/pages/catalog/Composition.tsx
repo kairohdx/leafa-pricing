@@ -11,6 +11,7 @@ import { Pagination } from '../../components/Pagination'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { LoadError } from './Shared'
 import { UnitSelect, useUnits } from './Units'
+import { ProductionCostsPanel } from './Production'
 import { decimalInput, decimalText, moneyText, currencySymbol } from './decimals'
 import type { Component, Material, Product } from './types'
 
@@ -65,12 +66,13 @@ function ComponentCard({ component, product, onSaved, onRemoved }: { component: 
 export function CompositionPanel({ product }: { product: Product }) {
   const { identity } = useAuth()
   const [components, setComponents] = useState(product.materials)
+  const [productionStages, setProductionStages] = useState(product.production_stages || [])
   const [adding, setAdding] = useState(false)
   const [selected, setSelected] = useState<Material | null>(null)
   const [message, setMessage] = useState('')
   const writable = identity!.user.role === 'admin' && !product.archived_at
   return <section className="catalog-section"><div className="section-heading"><h2>Composição do produto</h2>{writable && !adding && <button className="button secondary" onClick={() => { setAdding(true); setSelected(null); setMessage('') }}><Plus size={17} />Adicionar material</button>}</div>
-    <ProductCost key={JSON.stringify(components)} productId={product.id} />
+    <ProductCost key={JSON.stringify([components, productionStages])} productId={product.id} />
     {product.archived_at && <p className="info-note">Restaure o produto para alterar sua composição.</p>}
     {message && <p className="feedback success-message" role="status">{message}</p>}
     {writable && adding && <section className="detail-card composition-add"><h3>Escolha um material ativo</h3><MaterialPicker selected={selected} exclude={components.map((component) => component.material_id)} onSelect={setSelected} />
@@ -78,11 +80,13 @@ export function CompositionPanel({ product }: { product: Product }) {
     </section>}
     <div className="record-list">{components.map((component) => <ComponentCard key={component.id} component={component} product={product} onSaved={(updated) => { setComponents((previous) => previous.map((item) => item.id === updated.id ? updated : item)); setMessage('Componente atualizado.') }} onRemoved={(id) => { setComponents((previous) => previous.filter((item) => item.id !== id)); setMessage('Componente removido.') }} />)}</div>
     {!components.length && <p className="empty-state">Este produto ainda não possui materiais na composição.</p>}
+    <ProductionCostsPanel product={product} costs={productionStages} onChange={setProductionStages} />
   </section>
 }
 
 function ProductCost({ productId }: { productId: string }) {
   const { identity } = useAuth()
-  const result = useResource<{ base_cost: string | null; reason: string | null; components: { material_id: string; name: string; quantity: string; unit_code: string; cost: string; purchase_cost: string; purchase_quantity: string; purchase_unit_code: string; packages: { id: string; name: string; quantity: string; unit_code: string; cost: string }[] }[] }>(`/products/${productId}/cost`)
-  return <section className="detail-card cost-detail"><h3>Custo da composição</h3>{result.loading && <p>Calculando…</p>}{result.error && <LoadError error={result.error} retry={result.reload} />}{result.data && <><p>{result.data.base_cost === null ? result.data.reason : moneyText(result.data.base_cost, identity!.company.currency)}</p><details><summary>Ver cálculo detalhado</summary>{result.data.components.map(row => <article key={row.material_id}><h4>{row.name}</h4><p>Consumo: {decimalText(row.quantity)} {row.unit_code} · Custo proporcional: {currencySymbol(identity!.company.currency)} {row.cost.replace(".", ",")}</p><p>Compra: {currencySymbol(identity!.company.currency)} {row.purchase_cost.replace(".", ",")} por {decimalText(row.purchase_quantity)} {row.purchase_unit_code}</p>{row.packages.map(pack => <p key={pack.id}>Embalagem disponível: {pack.name} · {decimalText(pack.quantity)} {pack.unit_code} · Custo: {currencySymbol(identity!.company.currency)} {pack.cost.replace(".", ",")}</p>)}</article>)}</details></>}</section>
+  type CostData = { base_cost: string | null; reason: string | null; components: { material_id: string; name: string; quantity: string; unit_code: string; cost: string; purchase_cost: string; purchase_quantity: string; purchase_unit_code: string; packages: { id: string; name: string; quantity: string; unit_code: string; cost: string }[] }[]; production_costs?: { production_stage_id: string; name: string; description: string | null; cost_per_unit: string }[] }
+  const result = useResource<CostData>(`/products/${productId}/cost`)
+  return <section className="detail-card cost-detail"><h3>Custo total por peça</h3>{result.loading && <p>Calculando…</p>}{result.error && <LoadError error={result.error} retry={result.reload} />}{result.data && <><p>{result.data.base_cost === null ? result.data.reason : moneyText(result.data.base_cost, identity!.company.currency)}</p><details><summary>Ver cálculo detalhado</summary>{result.data.components.map(row => <article key={row.material_id}><h4>{row.name}</h4><p>Consumo: {decimalText(row.quantity)} {row.unit_code} · Custo proporcional: {currencySymbol(identity!.company.currency)} {row.cost.replace(".", ",")}</p><p>Compra: {currencySymbol(identity!.company.currency)} {row.purchase_cost.replace(".", ",")} por {decimalText(row.purchase_quantity)} {row.purchase_unit_code}</p>{row.packages.map(pack => <p key={pack.id}>Embalagem disponível: {pack.name} · {decimalText(pack.quantity)} {pack.unit_code} · Custo: {currencySymbol(identity!.company.currency)} {pack.cost.replace(".", ",")}</p>)}</article>)}{(result.data.production_costs || []).map((row) => <article key={row.production_stage_id}><h4>{row.name}</h4><p>Custo por peça: {moneyText(row.cost_per_unit, identity!.company.currency)}</p>{row.description && <p>{row.description}</p>}</article>)}</details></>}</section>
 }

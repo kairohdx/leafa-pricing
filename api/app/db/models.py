@@ -4,6 +4,7 @@ from app.modules.identity.models import User, AuthSession
 from app.modules.units.models import UnitDimension, UnitOfMeasure
 from app.modules.materials.models import Material, MaterialPackage
 from app.modules.products.models import Product, ProductMaterial
+from app.modules.production.models import ProductionStage, ProductProductionStage
 from app.modules.services.models import Service
 from app.modules.pricing.models import PricingRule
 from app.modules.sales.models import Sale, SaleLine

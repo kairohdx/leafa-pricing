@@ -9,11 +9,13 @@ from app.modules.audit.models import AuditEvent
 from app.modules.materials.models import Material
 from app.modules.materials.service import compatible, editable
 from app.modules.products.models import Product, ProductMaterial
+from app.modules.production.models import ProductProductionStage
 from app.modules.products.schemas import ProductSummary
 
 
 def detail(db, auth, product_id):
-    record = db.scalar(tenant_statement(Product, auth).where(Product.id == product_id).options(selectinload(Product.materials)).execution_options(populate_existing=True))
+    record = db.scalar(tenant_statement(Product, auth).where(Product.id == product_id).options(
+        selectinload(Product.materials), selectinload(Product.production_stages).selectinload(ProductProductionStage.stage)).execution_options(populate_existing=True))
     if record is None:
         raise HTTPException(404, "Product not found.")
     return record

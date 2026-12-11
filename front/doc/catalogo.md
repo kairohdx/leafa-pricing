@@ -15,6 +15,10 @@ As listagens usam busca e estado ativo/arquivado, com páginas de dez registros 
 
 Formulários enviam somente diferenças no PATCH. Limpar SKU, observações ou descrição envia `null`, conforme os contratos. Erros preservam o rascunho e enviam feedback; conflitos incluem referências arquivadas. Operadores não recebem formulários ou ações de escrita, inclusive em URLs diretas. A API continua sendo a autoridade para autorização e isolamento por empresa.
 
+## Etapas de produção
+
+O detalhe do produto permite cadastrar etapas reutilizáveis no catálogo, editar seus custos, vinculá-las ao produto e desvinculá-las. Uma etapa pode ser usada por vários produtos. Desvincular preserva o cadastro; a API impede excluir uma etapa ainda associada. As etapas ficam separadas dos materiais consumidos e dos serviços vendidos ao cliente. O custo total por peça soma os materiais da composição e os custos atuais das etapas vinculadas. Vendas novas capturam nome e custo das etapas no snapshot; alterações posteriores no catálogo ou nos vínculos não modificam o histórico da venda. Operadores consultam; administradores cadastram, editam e vinculam.
+
 ## Decimais
 
 Quantidades e valores são mantidos como strings em campos, payloads e apresentação. A entrada aceita ponto ou vírgula decimal, sem separadores de milhar ou notação científica. Não usa `Number`/`parseFloat` para converter preços ou quantidades.

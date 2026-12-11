@@ -1,10 +1,14 @@
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from uuid import UUID
 from sqlalchemy import String, Text, ForeignKey, CheckConstraint, UniqueConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
 from app.db.mixins import TenantMixin, ArchiveMixin, tenant_key, tenant_fk
 from app.db.types import ScaledDecimal
+
+if TYPE_CHECKING:
+    from app.modules.production.models import ProductProductionStage
 
 
 class Product(TenantMixin, ArchiveMixin, TimestampMixin, Base):
@@ -14,6 +18,8 @@ class Product(TenantMixin, ArchiveMixin, TimestampMixin, Base):
     sku: Mapped[str | None] = mapped_column(String(60))
     description: Mapped[str | None] = mapped_column(Text)
     materials: Mapped[list["ProductMaterial"]] = relationship(back_populates="product", cascade="all, delete-orphan")
+    production_stages: Mapped[list["ProductProductionStage"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan", order_by="ProductProductionStage.created_at")
 
 class ProductMaterial(TenantMixin, TimestampMixin, Base):
     __tablename__ = "product_materials"

@@ -1,9 +1,11 @@
 """Cost domain and tenant-scoped catalog adapter. Packages describe material quantities."""
 from decimal import Decimal, localcontext
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 from app.core.dependencies import get_tenant_record, tenant_statement
 from app.modules.materials.models import Material, MaterialPackage
 from app.modules.products.models import Product, ProductMaterial
+from app.modules.production.models import ProductProductionStage
 from app.modules.units.models import UnitOfMeasure
 from app.modules.units.conversion import convert
 
@@ -52,12 +54,21 @@ def material_cost(db, auth, material_id, quantity, unit_code):
 def product_cost(db, auth, product_id):
     get_tenant_record(db, Product, product_id, auth)
     components = list(db.scalars(tenant_statement(ProductMaterial, auth).where(ProductMaterial.product_id == product_id)))
+    production_links = list(db.scalars(tenant_statement(ProductProductionStage, auth).where(
+        ProductProductionStage.product_id == product_id).options(
+            selectinload(ProductProductionStage.stage)).order_by(
+                ProductProductionStage.created_at, ProductProductionStage.id)))
+    production_rows = [{"production_stage_id": str(link.stage.id), "name": link.stage.name,
+                        "description": link.stage.description,
+                        "cost_per_unit": str(link.stage.cost_per_unit)} for link in production_links]
     result = {"status": "unavailable", "reason": "Produto sem composição.", "base_cost": None, "components": []}
     try:
         rows = [material_cost(db, auth, c.material_id, c.quantity, c.unit_code) for c in components]
     except ValueError as error:
-        return result | {"reason": str(error)}
-    total = CostEngine.total([Decimal(row["cost"]) for row in rows])
+        return result | {"reason": str(error), "production_costs": production_rows}
+    total = CostEngine.total([Decimal(row["cost"]) for row in rows]
+                             + [Decimal(row["cost_per_unit"]) for row in production_rows])
     if total is None:
-        return result
-    return {"status": "available", "reason": None, "base_cost": str(total), "components": rows}
+        return result | {"production_costs": production_rows}
+    return {"status": "available", "reason": None, "base_cost": str(total),
+            "components": rows, "production_costs": production_rows}

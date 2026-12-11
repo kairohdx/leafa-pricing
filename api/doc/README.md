@@ -25,6 +25,7 @@ As dependências estão em [requirements.txt](../requirements.txt) e [requiremen
 | `app/modules/materials/` | Materiais e unidades de medida |
 | `app/modules/units/` | Dimensões e catálogo global de unidades |
 | `app/modules/products/` | Produtos e composição por materiais |
+| `app/modules/production/` | Etapas de produção e custos vinculados ao produto |
 | `app/modules/services/` | Serviços e preços cadastrados |
 | `app/modules/pricing/` | Configurações e futuras regras de precificação |
 | `app/modules/sales/` | Vendas, itens e valores históricos |
@@ -36,6 +37,8 @@ As dependências estão em [requirements.txt](../requirements.txt) e [requiremen
 | `doc/` | Documentação da API, indexada neste README |
 
 ## Estado atual
+
+Etapas de produção são cadastradas em catálogo reutilizável e vinculadas a produtos; veja [Etapas de produção](production.md).
 
 [Indicadores e séries de vendas](analytics.md) implementados, com período, moeda, dias no fuso da empresa e cobertura de custos. Suíte atual: 99 testes aprovados e 1 ignorado localmente.
 

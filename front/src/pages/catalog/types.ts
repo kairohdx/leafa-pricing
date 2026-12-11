@@ -6,7 +6,9 @@ export type Material = CatalogBase & {
 }
 export type Service = CatalogBase & { description: string | null; base_price: string }
 export type Component = { id: string; material_id: string; product_id: string; quantity: string; unit_code: string }
-export type Product = CatalogBase & { sku: string | null; description: string | null; materials: Component[] }
+export type ProductionStage = { id: string; company_id: string; name: string; description: string | null; cost_per_unit: string; created_at: string; updated_at: string }
+export type ProductProductionStage = { id: string; product_id: string; production_stage_id: string; stage: ProductionStage }
+export type Product = CatalogBase & { sku: string | null; description: string | null; materials: Component[]; production_stages: ProductProductionStage[] }
 export type CatalogItem = Material | Service | Product
 export type MaterialPackage = CatalogBase & { material_id: string; quantity: string; unit_code: string }
 export type Unit = { id: string; code: string; name: string; symbol: string; dimension_id: string }
