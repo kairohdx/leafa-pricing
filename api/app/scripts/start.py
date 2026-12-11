@@ -15,7 +15,7 @@ from app.core.config import ROOT, get_settings
 from app.db.session import build_engine
 
 
-def prepare_database(timeout=60, seed=False):
+def prepare_database(timeout=60, seed=False, seed_units=False):
     settings = get_settings()
     engine = build_engine(settings.database_url)
     try:
@@ -34,7 +34,7 @@ def prepare_database(timeout=60, seed=False):
     config = Config(str(ROOT / "api/alembic.ini"))
     config.attributes["database_url"] = settings.database_url
     command.upgrade(config, "head")
-    if settings.demo_mode:
+    if settings.demo_mode or seed_units:
         from app.modules.units.service import seed_catalog
         engine = build_engine(settings.database_url)
         try:
@@ -52,10 +52,11 @@ def main():
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
     parser.add_argument("--seed", action="store_true")
+    parser.add_argument("--seed-units", action="store_true")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
-    prepare_database(seed=args.seed)
+    prepare_database(seed=args.seed, seed_units=args.seed_units)
     uvicorn.run("app.main:app", host=args.host, port=args.port)
 
 

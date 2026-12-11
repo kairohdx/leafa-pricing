@@ -1,8 +1,10 @@
 """Cross-platform entry point. Run `python manage.py --help` from any directory."""
 
 import argparse
+import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -12,6 +14,71 @@ import time
 import venv
 
 ROOT = Path(__file__).resolve().parent
+MIN_PYTHON = (3, 13)
+MIN_NODE = (22, 12)
+
+
+def ensure_env_file(template, target, required):
+    """Create local configuration from its example and fill missing example keys."""
+    template_text = template.read_text(encoding="utf-8")
+    defaults = {}
+    for line in template_text.splitlines():
+        match = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$", line)
+        if match:
+            defaults[match.group(1)] = match.group(2)
+    if not target.exists():
+        target.write_text(template_text, encoding="utf-8")
+    else:
+        current = target.read_text(encoding="utf-8")
+        present = {match.group(1) for line in current.splitlines()
+                   if (match := re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", line))}
+        missing = [f"{key}={value}" for key, value in defaults.items() if key not in present]
+        if missing:
+            separator = "" if not current or current.endswith(("\n", "\r")) else "\n"
+            target.write_text(current + separator + "\n" + "\n".join(missing) + "\n", encoding="utf-8")
+
+    values = {}
+    for line in target.read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$", line)
+        if match:
+            values[match.group(1)] = match.group(2)
+    missing = [key for key in required if not values.get(key, "").strip()]
+    if missing:
+        raise ValueError(f"{target.relative_to(ROOT)}: valores obrigatórios vazios: {', '.join(missing)}")
+    return values
+
+
+def validate_env_files():
+    api_values = ensure_env_file(ROOT / ".env.example", ROOT / ".env",
+                                 ("APP_ENV", "DEMO_MODE", "SESSION_HOURS", "CORS_ORIGINS"))
+    ensure_env_file(ROOT / "front/.env.example", ROOT / "front/.env",
+                    ("VITE_API_URL", "API_PROXY_TARGET", "VITE_DEMO_MODE"))
+    if api_values["APP_ENV"].strip("'\" ") not in ("development", "test", "production"):
+        raise ValueError(".env: APP_ENV deve ser development, test ou production.")
+    if api_values["DEMO_MODE"].strip("'\" ").lower() not in ("true", "false", "1", "0", "yes", "no", "on", "off"):
+        raise ValueError(".env: DEMO_MODE deve ser true ou false.")
+    try:
+        hours = int(api_values["SESSION_HOURS"].strip("'\" "))
+        origins = json.loads(api_values["CORS_ORIGINS"])
+    except (ValueError, json.JSONDecodeError):
+        raise ValueError(".env: SESSION_HOURS deve ser inteiro e CORS_ORIGINS deve ser uma lista JSON.") from None
+    if not 1 <= hours <= 720:
+        raise ValueError(".env: SESSION_HOURS deve estar entre 1 e 720.")
+    if not isinstance(origins, list) or not all(isinstance(origin, str) for origin in origins):
+        raise ValueError(".env: CORS_ORIGINS deve ser uma lista JSON de URLs.")
+
+
+def check_python():
+    if sys.version_info[:2] < MIN_PYTHON:
+        raise RuntimeError(f"Python 3.13 ou superior é necessário (encontrado {sys.version.split()[0]}).")
+
+
+def check_node(node):
+    result = subprocess.run([node, "--version"], check=True, capture_output=True, text=True)
+    match = re.search(r"v?(\d+)\.(\d+)", result.stdout.strip())
+    if not match or tuple(map(int, match.groups())) < MIN_NODE:
+        version = result.stdout.strip() or "versão desconhecida"
+        raise RuntimeError(f"Node.js 22.12 ou superior é necessário (encontrado {version}).")
 
 
 def python_path():
@@ -39,12 +106,26 @@ def main():
     if args.seed and args.command != "local":
         parser.error("--seed is supported only by local; see Docker/Render guide for explicit seeding")
     if args.command == "setup":
+        try:
+            check_python()
+            validate_env_files()
+        except (RuntimeError, ValueError) as exc:
+            parser.error(str(exc))
         npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
         if not args.api_only and not npm:
-            parser.error("Node.js >=22.12 and npm are required. Or use setup --api-only.")
+            parser.error("Node.js 22.12+ e npm são necessários. Instale-os ou use setup --api-only.")
+        if not args.api_only:
+            node = shutil.which("node.exe" if os.name == "nt" else "node")
+            if not node:
+                parser.error("Node.js 22.12+ não encontrado no PATH. Instale-o ou use setup --api-only.")
+            try:
+                check_node(node)
+            except (RuntimeError, subprocess.CalledProcessError) as exc:
+                parser.error(str(exc))
         if not python_path().exists():
             venv.EnvBuilder(with_pip=True).create(ROOT / ".venv")
         run([python_path(), "-m", "pip", "install", "-r", ROOT / "api/requirements-dev.txt"])
+        run([python_path(), "-c", "from app.core.config import get_settings; get_settings()"])
         if not args.api_only:
             run([npm, "ci", "--prefix", ROOT / "front"])
         return
@@ -74,6 +155,7 @@ def main():
     if not args.api_only:
         print(f"Frontend http://127.0.0.1:{args.front_port}", flush=True)
     command = [str(python_path()), "-m", "app.scripts.start", "--host", "127.0.0.1", "--port", str(args.port), *(["--seed"] if args.seed else [])]
+    command.insert(command.index("--host"), "--seed-units")
     if os.name == "nt":
         signal.signal(signal.SIGBREAK, signal.default_int_handler)
     signal.signal(signal.SIGTERM, signal.default_int_handler)

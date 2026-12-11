@@ -1,5 +1,12 @@
 # Execução local
 
+Atalho de um comando:
+
+- Windows/PowerShell: `scripts/start-local.ps1`
+- Linux/macOS: `bash scripts/start-local.sh`
+
+O iniciador prepara `.env` e `front/.env` com base nos exemplos se estiverem ausentes, completa chaves de exemplo sem substituir valores definidos, valida a configuração, confere Python 3.13+, Node.js 22.12+ e npm, cria `.venv`, instala as dependências da API e executa `npm ci` no frontend. Depois inicia a aplicação. Se Python ou Node.js estiver indisponível, informa como instalar.
+
 Use Python 3.13, Node.js 22.12+ da linha 22 e npm no Windows ou Linux. Na raiz:
 
 ```sh

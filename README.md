@@ -45,6 +45,8 @@ A arquitetura prevista é uma API modular com SQLAlchemy e Alembic, usando SQLit
 
 ## Como rodar
 
+Atalho para Windows/PowerShell: `scripts/start-local.ps1`. Linux/macOS: `bash scripts/start-local.sh`. O script cria/preenche `.env` e `front/.env` a partir dos exemplos, confere Python 3.13+, Node.js 22.12+ e npm, instala as dependências, cria `.venv` e inicia API + frontend. As unidades de medida padrão são carregadas no primeiro início local; as estratégias de cálculo já fazem parte do app.
+
 Os modos de execução estão no [índice de deploy](doc/README.md): [local](doc/execucao-local.md), [Docker](doc/deploy-docker.md) e [Render](doc/deploy-hospedado.md). Com Python 3.13 e Node.js 22.12+ da linha 22, use `python manage.py setup` e `python manage.py local` para banco + API + frontend. Abra `http://127.0.0.1:5173`. Use `--api-only` para instalar/rodar apenas a API. Docker/Render agora têm configuração do frontend; execução dos containers e publicação hospedada ainda precisam ser validadas.
 
 Siga o [guia de inicialização da API](api/doc/inicializacao.md), com comandos para Linux/Windows, configuração, migrações e testes. Ainda não há conta padrão ou seed de execução; as duas empresas desta etapa existem somente nas fixtures de teste.
