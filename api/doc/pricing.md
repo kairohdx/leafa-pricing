@@ -13,8 +13,11 @@ Todos os percentuais usam pontos percentuais: `"30"` representa 30%, não `"0.30
 | Margem + taxas | `margin_fees` | `margin`, `fees`, `fixed_cost` | (custo + fixed_cost) / (1 − (margin + fees) / 100) |
 | Multiplicar o custo | `cost_multiplier` | `multiplier` | custo × multiplier |
 | Valor fixo sobre o custo | `fixed_addition` | `addition` | custo + addition |
+| Ganho fixo por unidade | `fixed_gain` | `gain` | menor preço em que preço − custo − taxas obrigatórias ≥ gain |
 
 Margem + taxas deve ser menor que 100%. Multiplicador deve ser estritamente positivo. Acréscimos, taxas e custo adicional fixo podem ser zero. A margem resultante considera somente custo-base, custo adicional e taxas modeladas; não é lucro líquido.
+
+`fixed_gain` exige o perfil comercial da empresa. O valor `gain` é um ganho desejado em reais por unidade; pode ser zero e não pode ser negativo. O cálculo considera comissões por faixa, tarifas fixas e taxas obrigatórias limitadas pelo perfil. Despesas condicionais e promoções não formam o preço de referência. O solver procura o menor preço que atinge o ganho e, depois, aplica a política de arredondamento comercial preservando essa meta.
 
 Exemplos: custo 100 com acréscimo 30% resulta em 130,00; margem 30% resulta em 142,86; margem 20% e taxas 10%, sem custo adicional, resulta em 142,86; custo 40 × 2,5 resulta em 100,00; custo 80 + adicional 50 resulta em 130,00.
 

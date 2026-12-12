@@ -7,6 +7,7 @@ from app.modules.pricing.domain import (
     AvailablePricingResult,
     CostMultiplierParameters,
     FixedAdditionParameters,
+    FixedGainParameters,
     ManualMarginFeesParameters,
     MarkupFeesParameters,
     MarkupPercentParameters,
@@ -68,6 +69,12 @@ from app.modules.pricing.validation import parse_strategy_parameters
             {"addition": "4.50"},
             FixedAdditionParameters(D("4.50")),
             {"addition": "4.50", "rounding": "none"},
+        ),
+        (
+            "fixed_gain",
+            {"gain": "2.50", "rounding": "ending_90"},
+            FixedGainParameters(D("2.50"), "ending_90"),
+            {"gain": "2.50", "rounding": "ending_90"},
         ),
     ],
 )
@@ -142,6 +149,11 @@ def test_margin_fee_source_is_derived_from_parameter_type():
         ("fixed_addition", {"addition": "-1"}),
         ("fixed_addition", {"addition": "Infinity"}),
         ("fixed_addition", {"addition": "1", "unexpected": "value"}),
+        ("fixed_gain", {"gain": "-1"}),
+        ("fixed_gain", {"gain": True}),
+        ("fixed_gain", {"gain": 0.5}),
+        ("fixed_gain", {"gain": "NaN"}),
+        ("fixed_gain", {"gain": "1", "unexpected": "value"}),
     ],
 )
 def test_strategy_parameter_conversion_rejects_invalid_values(

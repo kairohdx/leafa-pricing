@@ -8,6 +8,7 @@ export type RuleConfiguration =
   | { strategy_key: 'markup_fees'; parameters: { percentage: string; rounding: RoundingPolicy } }
   | { strategy_key: 'cost_multiplier'; parameters: { multiplier: string; rounding: RoundingPolicy } }
   | { strategy_key: 'fixed_addition'; parameters: { addition: string; rounding: RoundingPolicy } }
+  | { strategy_key: 'fixed_gain'; parameters: { gain: string; rounding: RoundingPolicy } }
 
 export type StrategyKey = RuleConfiguration['strategy_key']
 

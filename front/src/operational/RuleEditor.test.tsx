@@ -105,3 +105,21 @@ it('apresenta nomes, explicações, exemplos e arredondamento sem termos técnic
   await person.selectOptions(screen.getByLabelText('Arredondamento do preço anunciado'), 'ending_90')
   expect(screen.getByText('O preço anunciado é ajustado para terminar em ,90.')).toBeVisible()
 })
+
+it('configura a meta persistente de ganho fixo por unidade, inclusive zero', async () => {
+  api.mockResolvedValue({ ...savedRule, strategy_key: 'fixed_gain', parameters: { gain: '0', rounding: 'none' } })
+  const person = userEvent.setup()
+  render(<RuleDrawer adding onClose={vi.fn()} onSaved={vi.fn()} />)
+  await person.type(screen.getByLabelText('Nome da regra'), 'Ganho de dois e cinquenta')
+  const strategy = screen.getByLabelText('Como calcular o preço')
+  await person.selectOptions(strategy, 'fixed_gain')
+  expect(strategy).toHaveDisplayValue('Ganho fixo por unidade')
+  expect(screen.getByLabelText('Quanto deseja ganhar por unidade? (R$)')).toHaveValue('0,00')
+  expect(screen.getByText(/custo do produto.*taxas obrigatórias.*ganho/i)).toBeVisible()
+  expect(screen.getByText(/R\$ 12,00.*R\$ 20,56/)).toBeVisible()
+  await person.click(screen.getByRole('button', { name: 'Salvar e selecionar' }))
+  expect(api).toHaveBeenCalledWith('/pricing-rules', expect.objectContaining({
+    method: 'POST',
+    body: expect.stringContaining('"strategy_key":"fixed_gain","parameters":{"gain":"0","rounding":"none"}'),
+  }))
+})

@@ -11,6 +11,7 @@ from app.modules.pricing.domain import (
     CostMultiplierParameters,
     FeeProfile,
     FixedAdditionParameters,
+    FixedGainParameters,
     ManualMarginFeesParameters,
     MarkupFeesParameters,
     MarkupPercentParameters,
@@ -119,6 +120,8 @@ def _rule_simulation_options(
 
     if isinstance(parameters, FixedAdditionParameters):
         return parameters.rounding, ("fixed", parameters.addition)
+    if isinstance(parameters, FixedGainParameters):
+        return parameters.rounding, ("fixed", parameters.gain)
     if isinstance(parameters, MarkupPercentParameters):
         return parameters.rounding, ("markup_percent", parameters.percentage)
     if (
