@@ -28,7 +28,10 @@ def test_pricing_version_updates_and_audit(client):
     with Session(client.app.state.engine) as db:
         events = list(db.scalars(select(AuditEvent).where(AuditEvent.entity_id == UUID(rule_id)).order_by(AuditEvent.occurred_at)))
         assert len(events) == 2
-        assert events[-1].changes["parameters"] == {"before": {"multiplier": "1.25"}, "after": {"multiplier": "2.00"}}
+        assert events[-1].changes["parameters"] == {
+            "before": {"multiplier": "1.25", "rounding": "none"},
+            "after": {"multiplier": "2.00", "rounding": "none"},
+        }
 
 
 def test_default_replacement_archive_and_restore(client):

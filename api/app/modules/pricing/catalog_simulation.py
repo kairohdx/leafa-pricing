@@ -30,7 +30,6 @@ from app.modules.pricing.simulation_schemas import (
 from app.modules.products.models import Product
 from app.modules.pricing.commercial import (
     fee_profile,
-    calculate_with_profile,
     to_domain_profile,
 )
 from app.modules.pricing.validation import (
@@ -61,11 +60,7 @@ def _price_result(
             rule.strategy_key,
             rule.parameters,
         )
-        result = calculate_with_profile(
-            Decimal(cost),
-            parameters,
-            profile,
-        )
+        result = PricingEngine.calculate(cost, parameters, profile=profile)
     except ValueError:
         return None
 
@@ -207,10 +202,10 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
                     override.strategy_key,
                     override.parameters,
                 )
-                override_result = calculate_with_profile(
+                override_result = PricingEngine.calculate(
                     base_cost,
                     parameters,
-                    profile,
+                    profile=profile,
                 )
                 if isinstance(override_result, AvailablePricingResult):
                     override_price = override_result.suggested_price

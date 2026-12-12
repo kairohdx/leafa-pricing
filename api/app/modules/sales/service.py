@@ -20,7 +20,7 @@ from app.modules.services.models import Service
 from app.modules.pricing.costs import product_cost, material_cost
 from app.modules.pricing.sales_calculation import calculate
 from app.modules.pricing.serialization import serialize_sales_calculation_result
-from app.modules.pricing.money import decimal
+from app.modules.pricing.money import calculated_decimal
 from app.modules.pricing.commercial import (
     fee_profile,
     capture_fee_profile,
@@ -103,7 +103,7 @@ def build_lines(db, auth, sale_id, inputs):
             captured = {"base_cost": component["cost"], "components": [component], "reason": None}
         captured_base_cost = captured.get("base_cost")
         cost = (
-            decimal(captured_base_cost)
+            calculated_decimal(captured_base_cost)
             if captured_base_cost is not None
             else None
         )

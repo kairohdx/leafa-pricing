@@ -12,7 +12,7 @@ from app.modules.pricing.domain import (
     UnavailablePricingResult,
 )
 from app.modules.pricing.engine import PricingEngine
-from app.modules.pricing.money import MAX_MONEY, decimal
+from app.modules.pricing.money import MAX_MONEY, calculated_decimal
 from app.modules.pricing.validation import (
     parse_fee_profile,
     parse_strategy_parameters,
@@ -37,6 +37,7 @@ class SaleLinePricing:
 class SaleLineCalculation:
     kind: str
     quantity: Decimal
+    base_cost: Decimal | None
     cost: Mapping[str, object]
     pricing: SaleLinePricing
     suggested_total: Decimal | None
@@ -78,7 +79,11 @@ def calculate(
         rows: list[SaleLineCalculation] = []
         for line, captured in zip(lines, costs, strict=True):
             base_cost_raw = captured.get("base_cost")
-            cost = decimal(base_cost_raw) if base_cost_raw is not None else None
+            cost = (
+                calculated_decimal(base_cost_raw)
+                if base_cost_raw is not None
+                else None
+            )
             calculation: PricingResult | None = None
             captured_reason = captured.get("reason")
             reason = (
@@ -145,6 +150,7 @@ def calculate(
                 SaleLineCalculation(
                     kind=line.kind,
                     quantity=line.quantity,
+                    base_cost=cost,
                     cost=captured,
                     pricing=SaleLinePricing(
                         status=status,
@@ -172,10 +178,9 @@ def _total(
     values: list[Decimal] = []
     for row in rows:
         if field == "cost":
-            raw_cost = row.cost.get("base_cost")
-            if raw_cost is None:
+            if row.base_cost is None:
                 return None
-            values.append(decimal(raw_cost) * row.quantity)
+            values.append(row.base_cost * row.quantity)
         else:
             if row.suggested_total is None:
                 return None

@@ -10,7 +10,7 @@ from decimal import (
 MAX_MONEY = Decimal("92233720368547758.07")
 
 
-def decimal(value: object) -> Decimal:
+def _parse_decimal(value: object) -> Decimal:
     if isinstance(value, (float, bool)) or not isinstance(
         value, (str, int, Decimal)
     ):
@@ -23,6 +23,11 @@ def decimal(value: object) -> Decimal:
     except (InvalidOperation, ValueError):
         raise ValueError("Valor decimal inválido.") from None
 
+    return result
+
+
+def decimal(value: object) -> Decimal:
+    result = _parse_decimal(value)
     exponent = result.as_tuple().exponent
 
     if (
@@ -37,6 +42,13 @@ def decimal(value: object) -> Decimal:
             "até 12 casas e dentro do limite monetário."
         )
 
+    return result
+
+
+def calculated_decimal(value: object) -> Decimal:
+    result = _parse_decimal(value)
+    if not result.is_finite() or result < 0 or result > MAX_MONEY:
+        raise ValueError("Valor monetário calculado inválido.")
     return result
 
 

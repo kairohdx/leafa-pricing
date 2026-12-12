@@ -1,15 +1,10 @@
-from decimal import Decimal
-
 from sqlalchemy.orm import selectinload
 
 from app.core.dependencies import tenant_statement
 from app.modules.pricing.domain import (
     FeeBand,
     FeeProfile,
-    PricingResult,
-    StrategyParameters,
 )
-from app.modules.pricing.engine import PricingEngine
 from app.modules.pricing.models import MarketplaceFeeProfile
 
 
@@ -36,17 +31,6 @@ def to_domain_profile(
         mandatory_fixed_fee=profile.mandatory_fixed_fee,
         mandatory_percent_cap=profile.mandatory_percent_cap,
     )
-
-
-def calculate_with_profile(
-    cost: Decimal | None,
-    parameters: StrategyParameters,
-    profile: FeeProfile | None,
-) -> PricingResult:
-    if profile is None:
-        return PricingEngine.calculate(cost, parameters)
-
-    return PricingEngine.calculate(cost, parameters, profile=profile)
 
 
 def capture_fee_profile(

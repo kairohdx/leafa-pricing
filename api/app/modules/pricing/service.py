@@ -11,12 +11,13 @@ from app.modules.companies.models import Company
 from app.modules.pricing.models import PricingRule
 from app.modules.pricing.schemas import PricingRuleRead
 from app.modules.pricing.domain import StrategyParameters
+from app.modules.pricing.engine import PricingEngine
 from app.modules.pricing.money import decimal
 from app.modules.pricing.validation import parse_strategy_parameters
 from app.modules.pricing.serialization import serialize_pricing_result
+from app.modules.pricing.serialization import serialize_strategy_parameters
 from app.modules.pricing.commercial import (
     fee_profile,
-    calculate_with_profile,
     to_domain_profile,
 )
 
@@ -61,15 +62,25 @@ def list_rules(db, auth, params, search=None, archived=False):
 
 
 def create(db, auth, data, request_id):
-    validate_rule(data.strategy_key, data.parameters)
+    parameters = validate_rule(data.strategy_key, data.parameters)
+    values = data.model_dump(exclude={"is_default"})
+    values["parameters"] = serialize_strategy_parameters(parameters)
     lock_company(db, auth)
-    rule = PricingRule(**data.model_dump(exclude={"is_default"}), company_id=auth.company_id, version=1, is_default=False)
+    rule = PricingRule(**values, company_id=auth.company_id, version=1, is_default=False)
     db.add(rule)
     db.flush()
     if data.is_default:
         clear_other_default(db, auth, rule, request_id)
         rule.is_default = True
-    audit(db, auth, rule, "create", data.model_dump(mode="json") | {"version": 1}, request_id)
+    audit(
+        db,
+        auth,
+        rule,
+        "create",
+        data.model_dump(mode="json")
+        | {"parameters": values["parameters"], "version": 1},
+        request_id,
+    )
     db.commit()
     db.refresh(rule)
     return rule
@@ -84,7 +95,11 @@ def edit(db, auth, rule_id, data, request_id):
         raise HTTPException(409, "Rule changed; reload it before editing.")
     values = data.model_dump(exclude_unset=True, exclude={"expected_version"})
     if "strategy_key" in values or "parameters" in values:
-        validate_rule(values.get("strategy_key", rule.strategy_key), values.get("parameters", rule.parameters))
+        parameters = validate_rule(
+            values.get("strategy_key", rule.strategy_key),
+            values.get("parameters", rule.parameters),
+        )
+        values["parameters"] = serialize_strategy_parameters(parameters)
     if values.get("is_default") is True and not rule.is_default:
         clear_other_default(db, auth, rule, request_id)
     changes = {}
@@ -132,5 +147,5 @@ def preview(db, auth, data):
         else None
     )
 
-    result = calculate_with_profile(cost, parameters, profile)
+    result = PricingEngine.calculate(cost, parameters, profile=profile)
     return serialize_pricing_result(result)

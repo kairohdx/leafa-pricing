@@ -30,7 +30,10 @@ def test_sale_snapshots_manual_total_and_states(catalog):
     client.patch(f"/pricing-rules/{rule['id']}", headers=admin, json={"expected_version": 1, "parameters": {"multiplier": "2"}})
     updated = client.patch(path, headers=admin, json={"description": "Edited"}).json()
     assert updated["lines"][0]["description_snapshot"] == "Instalação"
-    assert updated["pricing_snapshot"]["rule"]["parameters"] == {"multiplier": "1"}
+    assert updated["pricing_snapshot"]["rule"]["parameters"] == {
+        "multiplier": "1",
+        "rounding": "none",
+    }
     assert updated["rule_version"] == 1
     assert client.post(path + "/complete", headers=admin).json()["status"] == "completed"
     assert client.post(path + "/complete", headers=admin).status_code == 200
