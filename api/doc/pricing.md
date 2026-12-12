@@ -53,6 +53,8 @@ Preview de regra:
 
 A resposta contém `status`, `reason`, `base_cost`, `strategy_key`, `parameters`, `price_before_adjustment`, `suggested_price`, `adjustment` e `details` (política, taxas em valor e margem resultante). Valores monetários/percentuais são strings. Custo ausente retorna `status=unavailable` e preço nulo; configuração inválida retorna HTTP 422 com mensagem. Margem resultante é nula quando o preço final é zero.
 
+Os resultados do motor são objetos imutáveis tipados; `pricing/serialization.py` converte-os para JSON somente nas fronteiras HTTP e de persistência. Esta separação preserva os campos e a representação decimal atuais: a TECH-02.14 não altera contratos HTTP nem o formato do cálculo nos snapshots.
+
 Criação e alteração da configuração validam estratégia e parâmetros juntos. Alteração só de metadados em regra antiga continua permitida. Regras desconhecidas já persistidas permanecem consultáveis; cálculos indicam indisponibilidade. Nenhuma regra ou venda antiga é migrada silenciosamente. Trocar estratégia exige parâmetros compatíveis.
 
 ## Custos, unidades e embalagens

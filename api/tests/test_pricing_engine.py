@@ -3,6 +3,10 @@ from types import SimpleNamespace
 from uuid import UUID
 import pytest
 from sqlalchemy.orm import Session
+from app.modules.pricing.domain import (
+    AvailablePricingResult,
+    UnavailablePricingResult,
+)
 from app.modules.pricing.engine import PricingEngine
 from app.modules.pricing.validation import parse_strategy_parameters
 from app.modules.pricing.costs import CostEngine
@@ -29,10 +33,10 @@ from tests.test_sales import sale
 ])
 def test_strategies(strategy, params, cost, expected):
     parameters = parse_strategy_parameters(strategy, params)
-    result = PricingEngine.calculate(D(cost), strategy, parameters)
-    assert result["suggested_price"] == expected
-    assert result["status"] == "available"
-    assert D(result["suggested_price"]) >= D(result["price_before_adjustment"])
+    result = PricingEngine.calculate(D(cost), parameters)
+    assert isinstance(result, AvailablePricingResult)
+    assert result.suggested_price == D(expected)
+    assert result.suggested_price >= result.price_before_adjustment
 
 
 @pytest.mark.parametrize("strategy,params", [
@@ -65,9 +69,10 @@ def test_rounding(cost, policy, expected):
         "fixed_addition",
         {"addition": "0", "rounding": policy},
     )
-    result = PricingEngine.calculate(D(cost), "fixed_addition", parameters)
-    assert result["price_before_adjustment"] == cost
-    assert result["suggested_price"] == expected
+    result = PricingEngine.calculate(D(cost), parameters)
+    assert isinstance(result, AvailablePricingResult)
+    assert result.price_before_adjustment == D(cost)
+    assert result.suggested_price == D(expected)
 
 
 def test_unavailable_and_overflow():
@@ -76,8 +81,8 @@ def test_unavailable_and_overflow():
             "cost_multiplier",
             {"multiplier": "2"},
         )
-        result = PricingEngine.calculate(cost, "cost_multiplier", parameters)
-        assert result["status"] == "unavailable" and result["suggested_price"] is None
+        result = PricingEngine.calculate(cost, parameters)
+        assert isinstance(result, UnavailablePricingResult)
 
 
 def unit(dimension, numerator, denominator=1):

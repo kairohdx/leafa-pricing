@@ -6,6 +6,7 @@ from sqlalchemy.orm import selectinload
 from app.core.dependencies import tenant_statement
 from app.modules.pricing.costs import product_costs
 from app.modules.pricing.domain import (
+    AvailablePricingResult,
     ConditionalExpense,
     CostMultiplierParameters,
     FeeProfile,
@@ -14,6 +15,9 @@ from app.modules.pricing.domain import (
     MarkupFeesParameters,
     MarkupPercentParameters,
     ProfileMarginFeesParameters,
+    RoundingPolicy,
+    GoalType,
+    UnavailablePricingResult,
     TargetMarginParameters,
 )
 from app.modules.pricing.engine import PricingEngine
@@ -33,14 +37,19 @@ from app.modules.pricing.validation import (
     parse_conditional_expense,
     parse_strategy_parameters,
 )
-from app.modules.pricing.money import money_text
+from app.modules.pricing.serialization import (
+    serialize_maximum_discount_result,
+    serialize_minimum_announced_price_result,
+    serialize_simulation_result,
+)
+from app.modules.pricing.money import money_round, money_text
 
 
 def _price_result(
     cost: Decimal | None,
     rule: PricingRule | None,
     profile: FeeProfile | None,
-) -> str | None:
+) -> Decimal | None:
     if cost is None or rule is None:
         return None
 
@@ -54,7 +63,6 @@ def _price_result(
         )
         result = calculate_with_profile(
             Decimal(cost),
-            rule.strategy_key,
             parameters,
             profile,
         )
@@ -62,8 +70,8 @@ def _price_result(
         return None
 
     return (
-        result.get("suggested_price")
-        if result["status"] == "available"
+        result.suggested_price
+        if isinstance(result, AvailablePricingResult)
         else None
     )
 
@@ -88,17 +96,20 @@ def _conditional_simulations(
             profile,
             expenses,
         )
-        results.append({"name": scenario.name, **result})
+        results.append({
+            "name": scenario.name,
+            **serialize_simulation_result(result),
+        })
     return results
 
 
 def _rule_simulation_options(
     rule: PricingRule | None,
     override: PricingOverride | None,
-    reference: str | Decimal | None,
+    reference: Decimal | None,
     cost: Decimal | None,
     profile: FeeProfile | None,
-) -> tuple[str, tuple[str, Decimal] | None]:
+) -> tuple[RoundingPolicy, tuple[GoalType, Decimal] | None]:
     """Return the announced-price rounding and the rule's measurable unit gain."""
     if override is not None:
         key, raw_parameters = override.strategy_key, override.parameters
@@ -128,13 +139,9 @@ def _rule_simulation_options(
         if reference is None or cost is None or profile is None:
             return parameters.rounding, None
 
-        settlement = PricingEngine.settlement(
-            cost,
-            Decimal(reference),
-            profile,
-        )
+        settlement = PricingEngine.settlement(cost, reference, profile)
 
-        total_cost = cost + Decimal(settlement["total_fees"])
+        total_cost = cost + money_round(settlement.total_fees)
 
         goal = PricingEngine.target_gain(
             total_cost,
@@ -202,20 +209,21 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
                 )
                 override_result = calculate_with_profile(
                     base_cost,
-                    override.strategy_key,
                     parameters,
                     profile,
                 )
-                override_price = override_result.get("suggested_price") if override_result["status"] == "available" else None
-                override_reason = override_result.get("reason")
+                if isinstance(override_result, AvailablePricingResult):
+                    override_price = override_result.suggested_price
+                elif isinstance(override_result, UnavailablePricingResult):
+                    override_reason = override_result.reason
             except ValueError as error:
                 override_reason = str(error)
         announced = input_row.announced_price
         price_source = "request" if announced is not None else None
         if announced is None and override_price is not None:
-            announced, price_source = Decimal(override_price), "temporary_pricing_override"
+            announced, price_source = override_price, "temporary_pricing_override"
         if announced is None and reference_price is not None:
-            announced, price_source = Decimal(reference_price), "product_pricing_rule"
+            announced, price_source = reference_price, "product_pricing_rule"
 
         reason = cost_data["reason"]
         if reason is None and profile is None:
@@ -233,30 +241,67 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
         if base_cost is not None and profile is not None and announced is not None:
             try:
                 rounding, rule_goal = _rule_simulation_options(product.pricing_rule, request.pricing_override,
-                                                                 override_price or reference_price, base_cost, profile)
+                    override_price if override_price is not None else reference_price,
+                    base_cost,
+                    profile,
+                )
                 goal = ((request.target_gain.kind, request.target_gain.value) if request.target_gain
                         else rule_goal if request.use_rule_target else None)
                 if goal is not None:
                     target_amount = PricingEngine.target_gain(base_cost, *goal)
                 for discount in request.discounts:
-                    base_result = PricingEngine.simulate(base_cost, announced, discount,
-                                                         profile, expenses)
+                    simulation = PricingEngine.simulate(
+                        base_cost,
+                        announced,
+                        discount,
+                        profile,
+                        expenses,
+                    )
+                    base_result = serialize_simulation_result(simulation)
                     base_result["price_source"] = price_source
-                    base_result["meets_target"] = (Decimal(base_result["gain_after_all_conditional_expenses"]) >= target_amount
-                                                   if target_amount is not None else None)
+                    base_result["meets_target"] = (
+                        simulation.settlement.gain_after_all_conditional_expenses
+                        >= target_amount
+                        if target_amount is not None
+                        else None
+                    )
                     base_result["conditional_scenarios"] = _conditional_simulations(
                         base_cost, announced, discount, profile, request.conditional_scenarios)
                     scenarios.append(base_result)
                 if request.calculate_limits:
-                    limits = {"break_even": PricingEngine.maximum_discount(announced, base_cost,
-                        "fixed", Decimal(0), profile, conditional_expenses=expenses)}
+                    limits = {
+                        "break_even": serialize_maximum_discount_result(
+                            PricingEngine.maximum_discount(
+                                announced,
+                                base_cost,
+                                "fixed",
+                                Decimal(0),
+                                profile,
+                                conditional_expenses=expenses,
+                            )
+                        )
+                    }
                     if goal is not None:
-                        limits["target_gain"] = PricingEngine.maximum_discount(announced, base_cost,
-                            *goal, profile, conditional_expenses=expenses)
+                        limits["target_gain"] = serialize_maximum_discount_result(
+                            PricingEngine.maximum_discount(
+                                announced,
+                                base_cost,
+                                *goal,
+                                profile,
+                                conditional_expenses=expenses,
+                            )
+                        )
                 if request.target_gain is not None and goal is not None:
-                    recommendation = PricingEngine.minimum_announced_price(base_cost,
-                        request.promotion_discount_percent, *goal, profile,
-                        rounding=rounding, conditional_expenses=expenses)
+                    recommendation = serialize_minimum_announced_price_result(
+                        PricingEngine.minimum_announced_price(
+                            base_cost,
+                            request.promotion_discount_percent,
+                            *goal,
+                            profile,
+                            rounding=rounding,
+                            conditional_expenses=expenses,
+                        )
+                    )
             except ValueError as error:
                 reason = str(error)
                 scenarios = []
@@ -273,8 +318,8 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
                       "production_stages": cost_data["production_stages"],
                       "issues": cost_data["issues"]},
             "pricing_rule_id": product.pricing_rule_id,
-            "reference_price": str(reference_price) if reference_price is not None else None,
-            "override_price": str(override_price) if override_price is not None else None,
+            "reference_price": money_text(reference_price) if reference_price is not None else None,
+            "override_price": money_text(override_price) if override_price is not None else None,
             "announced_price_used": str(announced) if announced is not None else None,
             "scenarios": scenarios, "recommendation": recommendation,
             "discount_limits": limits,
@@ -313,16 +358,31 @@ def catalog_summary(db, auth, params, reference_discount=Decimal("25"), search=N
                 reason = "Produto sem regra de precificação ativa ou regra inválida."
             else:
                 try:
-                    gain = PricingEngine.simulate(base_cost, ref_price, Decimal(0),
-                        profile)["estimated_gain"]
-                    discount_gain = PricingEngine.simulate(base_cost, ref_price, reference_discount,
-                        profile)["estimated_gain"]
+                    standard = PricingEngine.simulate(
+                        base_cost,
+                        ref_price,
+                        Decimal(0),
+                        profile,
+                    )
+                    discounted = PricingEngine.simulate(
+                        base_cost,
+                        ref_price,
+                        reference_discount,
+                        profile,
+                    )
+                    gain = money_text(standard.settlement.estimated_gain)
+                    discount_gain = money_text(
+                        discounted.settlement.estimated_gain
+                    )
                 except ValueError as error:
                     reason = str(error)
         rows.append({"product_id": product.id, "product_name": product.name, "sku": product.sku,
             "status": "available" if gain is not None else "unavailable", "reason": reason,
             "material_cost": data["material_cost"], "production_cost": data["production_cost"],
-            "total_cost": data["base_cost"], "reference_price": ref_price,
+            "total_cost": data["base_cost"],
+            "reference_price": (
+                money_text(ref_price) if ref_price is not None else None
+            ),
             "standard_gain": gain, "reference_discount_percent": str(reference_discount),
             "reference_discount_gain": discount_gain})
     return {"items": rows, "total": total, "page": params.page, "page_size": params.page_size,

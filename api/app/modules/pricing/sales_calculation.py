@@ -1,39 +1,70 @@
 """Apply a rule to captured costs, never reconstruct historical costs from the catalog."""
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP, localcontext
-from app.modules.pricing.domain import FeeProfile, StrategyParameters
+from typing import Literal, Protocol
+
+from app.modules.pricing.domain import (
+    AvailablePricingResult,
+    FeeProfile,
+    PricingResult,
+    StrategyParameters,
+    UnavailablePricingResult,
+)
 from app.modules.pricing.engine import PricingEngine
-from app.modules.pricing.money import MAX_MONEY
+from app.modules.pricing.money import MAX_MONEY, decimal
 from app.modules.pricing.validation import (
     parse_fee_profile,
     parse_strategy_parameters,
 )
 
 
+class SaleLineInput(Protocol):
+    kind: str
+    quantity: Decimal
+    unit_price_snapshot: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class SaleLinePricing:
+    status: Literal["available", "unavailable"]
+    reason: str | None
+    suggested_price: Decimal | None
+    calculation: PricingResult | None
+
+
+@dataclass(frozen=True, slots=True)
+class SaleLineCalculation:
+    kind: str
+    quantity: Decimal
+    cost: Mapping[str, object]
+    pricing: SaleLinePricing
+    suggested_total: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class SalesCalculationResult:
+    lines: tuple[SaleLineCalculation, ...]
+    cost_total: Decimal | None
+    suggested_total: Decimal | None
+
+
 def calculate(
-    lines,
-    costs,
-    rule,
+    lines: Sequence[SaleLineInput],
+    costs: Sequence[Mapping[str, object]],
+    rule: Mapping[str, object] | None,
     profile: Mapping[str, object] | None = None,
-):
-    strategy_key: str | None = None
+) -> SalesCalculationResult:
     parameters: StrategyParameters | None = None
     parameter_error: str | None = None
     if rule:
         strategy = rule.get("strategy_key")
         raw_parameters = rule.get("parameters")
-        if not isinstance(strategy, str) or not isinstance(
-            raw_parameters,
-            Mapping,
-        ):
+        if not isinstance(strategy, str) or not isinstance(raw_parameters, Mapping):
             parameter_error = "Parâmetros de precificação inválidos."
         else:
             try:
-                strategy_key = strategy
-                parameters = parse_strategy_parameters(
-                    strategy,
-                    raw_parameters,
-                )
+                parameters = parse_strategy_parameters(strategy, raw_parameters)
             except ValueError as error:
                 parameter_error = str(error)
 
@@ -44,48 +75,114 @@ def calculate(
     )
     with localcontext() as context:
         context.prec = 50
-        rows = []
+        rows: list[SaleLineCalculation] = []
         for line, captured in zip(lines, costs, strict=True):
-            cost = Decimal(captured["base_cost"]) if captured.get("base_cost") is not None else None
-            result = {"status": "unavailable", "reason": captured.get("reason") or "Selecione uma regra.", "suggested_price": None}
+            base_cost_raw = captured.get("base_cost")
+            cost = decimal(base_cost_raw) if base_cost_raw is not None else None
+            calculation: PricingResult | None = None
+            captured_reason = captured.get("reason")
+            reason = (
+                captured_reason
+                if isinstance(captured_reason, str)
+                else "Selecione uma regra."
+            )
             if rule:
-                if parameters is None or strategy_key is None:
-                    result["reason"] = (
+                if parameters is None:
+                    reason = (
                         parameter_error
                         or "Parâmetros de precificação inválidos."
                     )
                 else:
                     try:
-                        result = PricingEngine.calculate(
+                        calculation = PricingEngine.calculate(
                             cost,
-                            strategy_key,
                             parameters,
                             profile=domain_profile,
                         )
                     except ValueError as error:
-                        result["reason"] = str(error)
-            # Services have a catalog selling price, but no modeled cost.
-            suggested = result.get("suggested_price")
-            if line.kind.value == "service":
-                suggested = str(line.unit_price_snapshot) if line.unit_price_snapshot is not None else None
-                result = result | {"status": "available" if suggested is not None else "unavailable",
-                                   "reason": "Preço cadastrado do serviço; custo indisponível.", "suggested_price": suggested}
-            if suggested is not None and Decimal(suggested) > Decimal("9223372036854.775807"):
+                        reason = str(error)
+
+            if isinstance(calculation, AvailablePricingResult):
+                suggested = calculation.suggested_price
+                reason = None
+                status: Literal["available", "unavailable"] = "available"
+            elif isinstance(calculation, UnavailablePricingResult):
                 suggested = None
-                result = result | {"status": "unavailable", "reason": "Preço excede o limite de armazenamento unitário.", "suggested_price": None}
-            total = (Decimal(suggested) * line.quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if suggested is not None else None
+                reason = calculation.reason
+                status = "unavailable"
+            else:
+                suggested = None
+                status = "unavailable"
+
+            if line.kind == "service":
+                suggested = line.unit_price_snapshot
+                reason = "Preço cadastrado do serviço; custo indisponível."
+                status = "available" if suggested is not None else "unavailable"
+                calculation = None
+
+            if (
+                suggested is not None
+                and suggested > Decimal("9223372036854.775807")
+            ):
+                suggested = None
+                status = "unavailable"
+                reason = "Preço excede o limite de armazenamento unitário."
+
+            total = (
+                (suggested * line.quantity).quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP,
+                )
+                if suggested is not None
+                else None
+            )
             if total is not None and total > MAX_MONEY:
                 total = None
-                result = result | {"status": "unavailable", "reason": "Total excede o limite monetário."}
-            rows.append({"kind": line.kind.value, "quantity": str(line.quantity), "cost": captured,
-                         "pricing": result, "suggested_total": str(total) if total is not None else None})
-        def total(field):
-            values = []
-            for row in rows:
-                value = row["cost"].get("base_cost") if field == "cost" else row["suggested_total"]
-                if value is None:
-                    return None
-                values.append(Decimal(value) * Decimal(row["quantity"]) if field == "cost" else Decimal(value))
-            amount = sum(values, Decimal(0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            return str(amount) if rows and amount <= MAX_MONEY else None
-        return {"lines": rows, "cost_total": total("cost"), "suggested_total": total("price")}
+                status = "unavailable"
+                reason = "Total excede o limite monetário."
+
+            rows.append(
+                SaleLineCalculation(
+                    kind=line.kind,
+                    quantity=line.quantity,
+                    cost=captured,
+                    pricing=SaleLinePricing(
+                        status=status,
+                        reason=reason,
+                        suggested_price=suggested,
+                        calculation=calculation,
+                    ),
+                    suggested_total=total,
+                )
+            )
+
+        cost_total = _total(rows, "cost")
+        suggested_total = _total(rows, "suggested")
+        return SalesCalculationResult(
+            lines=tuple(rows),
+            cost_total=cost_total,
+            suggested_total=suggested_total,
+        )
+
+
+def _total(
+    rows: Sequence[SaleLineCalculation],
+    field: Literal["cost", "suggested"],
+) -> Decimal | None:
+    values: list[Decimal] = []
+    for row in rows:
+        if field == "cost":
+            raw_cost = row.cost.get("base_cost")
+            if raw_cost is None:
+                return None
+            values.append(decimal(raw_cost) * row.quantity)
+        else:
+            if row.suggested_total is None:
+                return None
+            values.append(row.suggested_total)
+
+    amount = sum(values, Decimal(0)).quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP,
+    )
+    return amount if rows and amount <= MAX_MONEY else None

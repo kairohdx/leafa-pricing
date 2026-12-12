@@ -188,15 +188,12 @@ class ManualMarginFeesParameters:
     fees: Decimal
     fixed_cost: Decimal
     rounding: RoundingPolicy = "none"
-    fee_source: FeeSource = "manual"
 
     def __post_init__(self) -> None:
         margin = _require_decimal(self.margin, "margin")
         fees = _require_decimal(self.fees, "fees")
         _require_decimal(self.fixed_cost, "fixed_cost")
         _require_margin_below_100(margin)
-        if self.fee_source != "manual":
-            raise ValueError("A origem das taxas deve ser manual.")
         if margin + fees >= 100:
             raise ValueError("Margem mais taxas deve ser menor que 100%.")
         validate_rounding_policy(self.rounding)
@@ -206,13 +203,10 @@ class ManualMarginFeesParameters:
 class ProfileMarginFeesParameters:
     margin: Decimal
     rounding: RoundingPolicy = "none"
-    fee_source: FeeSource = "profile"
 
     def __post_init__(self) -> None:
         margin = _require_decimal(self.margin, "margin")
         _require_margin_below_100(margin)
-        if self.fee_source != "profile":
-            raise ValueError("A origem das taxas deve ser profile.")
         validate_rounding_policy(self.rounding)
 
 
@@ -257,3 +251,135 @@ StrategyParameters = (
     | CostMultiplierParameters
     | FixedAdditionParameters
 )
+
+
+def strategy_key_for(parameters: StrategyParameters) -> StrategyKey:
+    if isinstance(parameters, MarkupPercentParameters):
+        return "markup_percent"
+    if isinstance(parameters, TargetMarginParameters):
+        return "target_margin"
+    if isinstance(parameters, (ManualMarginFeesParameters, ProfileMarginFeesParameters)):
+        return "margin_fees"
+    if isinstance(parameters, MarkupFeesParameters):
+        return "markup_fees"
+    if isinstance(parameters, CostMultiplierParameters):
+        return "cost_multiplier"
+    if isinstance(parameters, FixedAdditionParameters):
+        return "fixed_addition"
+    raise ValueError("Parâmetros de precificação inválidos.")
+
+
+@dataclass(frozen=True, slots=True)
+class FeeBandBounds:
+    minimum_price: Decimal
+    maximum_price: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class ConditionalExpenseResult:
+    name: str
+    amount: Decimal
+    gain_after_expense: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class SettlementResult:
+    effective_price: Decimal
+    fee_band: FeeBandBounds
+    commission: Decimal
+    fixed_fee: Decimal
+    mandatory_percent_fee: Decimal
+    mandatory_fixed_fee: Decimal
+    total_fees: Decimal
+    estimated_receipt: Decimal
+    estimated_gain: Decimal
+    total_fees_with_conditional_expenses: Decimal
+    conditional_expenses: tuple[ConditionalExpenseResult, ...]
+    conditional_expenses_total: Decimal
+    gain_after_all_conditional_expenses: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class SimulationResult:
+    announced_price: Decimal
+    discount_percent: Decimal
+    settlement: SettlementResult
+
+
+@dataclass(frozen=True, slots=True)
+class SimplePricingDetails:
+    rounding: RoundingPolicy
+    fees_amount: Decimal
+    resulting_margin_percent: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class CommercialPricingDetails:
+    rounding: RoundingPolicy
+    fees_amount: Decimal
+    total_cost: Decimal
+    estimated_gain: Decimal
+    target_gain: Decimal
+    resulting_margin_percent: Decimal | None
+    resulting_markup_percent: Decimal | None
+    fee_band: FeeBandBounds
+
+
+PricingDetails = SimplePricingDetails | CommercialPricingDetails
+
+
+@dataclass(frozen=True, slots=True)
+class AvailablePricingResult:
+    base_cost: Decimal
+    parameters: StrategyParameters
+    price_before_adjustment: Decimal
+    suggested_price: Decimal
+    adjustment: Decimal
+    details: PricingDetails
+
+
+@dataclass(frozen=True, slots=True)
+class UnavailablePricingResult:
+    base_cost: Decimal | None
+    parameters: StrategyParameters
+    reason: str
+
+
+PricingResult = AvailablePricingResult | UnavailablePricingResult
+
+
+@dataclass(frozen=True, slots=True)
+class MinimumPriceAvailable:
+    goal_type: GoalType
+    goal_value: Decimal
+    target_gain: Decimal
+    discount_percent: Decimal
+    announced_price: Decimal
+    regular: SimulationResult
+    promotion: SimulationResult
+
+
+@dataclass(frozen=True, slots=True)
+class MinimumPriceUnavailable:
+    reason: str
+    target_gain: Decimal
+
+
+MinimumAnnouncedPriceResult = MinimumPriceAvailable | MinimumPriceUnavailable
+
+
+@dataclass(frozen=True, slots=True)
+class MaximumDiscountAvailable:
+    goal_type: GoalType
+    target_gain: Decimal
+    maximum_discount_percent: Decimal
+    simulation: SimulationResult
+
+
+@dataclass(frozen=True, slots=True)
+class MaximumDiscountUnavailable:
+    reason: str
+    target_gain: Decimal
+
+
+MaximumDiscountResult = MaximumDiscountAvailable | MaximumDiscountUnavailable

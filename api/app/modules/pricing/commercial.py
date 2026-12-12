@@ -6,6 +6,7 @@ from app.core.dependencies import tenant_statement
 from app.modules.pricing.domain import (
     FeeBand,
     FeeProfile,
+    PricingResult,
     StrategyParameters,
 )
 from app.modules.pricing.engine import PricingEngine
@@ -39,23 +40,13 @@ def to_domain_profile(
 
 def calculate_with_profile(
     cost: Decimal | None,
-    strategy: str,
     parameters: StrategyParameters,
     profile: FeeProfile | None,
-) -> dict:
+) -> PricingResult:
     if profile is None:
-        return PricingEngine.calculate(
-            cost,
-            strategy,
-            parameters,
-        )
+        return PricingEngine.calculate(cost, parameters)
 
-    return PricingEngine.calculate(
-        cost,
-        strategy,
-        parameters,
-        profile=profile,
-    )
+    return PricingEngine.calculate(cost, parameters, profile=profile)
 
 
 def capture_fee_profile(

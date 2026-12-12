@@ -4,6 +4,7 @@ from decimal import Decimal as D
 import pytest
 
 from app.modules.pricing.domain import (
+    AvailablePricingResult,
     CostMultiplierParameters,
     FixedAdditionParameters,
     ManualMarginFeesParameters,
@@ -13,10 +14,8 @@ from app.modules.pricing.domain import (
     TargetMarginParameters,
 )
 from app.modules.pricing.engine import PricingEngine
-from app.modules.pricing.validation import (
-    parse_strategy_parameters,
-    serialize_strategy_parameters,
-)
+from app.modules.pricing.serialization import serialize_strategy_parameters
+from app.modules.pricing.validation import parse_strategy_parameters
 
 
 @pytest.mark.parametrize(
@@ -88,22 +87,16 @@ def test_strategy_parameters_are_immutable():
     parameters = MarkupPercentParameters(D("10"))
 
     with pytest.raises(FrozenInstanceError):
-        parameters.percentage = D("20")
+        setattr(parameters, "percentage", D("20"))
 
 
-def test_margin_fees_parameter_source_is_coherent_with_dataclass():
-    with pytest.raises(ValueError, match="manual"):
-        ManualMarginFeesParameters(
-            D("20"),
-            D("10"),
-            D("0"),
-            fee_source="profile",
-        )
-    with pytest.raises(ValueError, match="profile"):
-        ProfileMarginFeesParameters(
-            D("20"),
-            fee_source="manual",
-        )
+def test_margin_fee_source_is_derived_from_parameter_type():
+    assert serialize_strategy_parameters(
+        ManualMarginFeesParameters(D("20"), D("10"), D("0"))
+    )["fee_source"] == "manual"
+    assert serialize_strategy_parameters(
+        ProfileMarginFeesParameters(D("20"))
+    )["fee_source"] == "profile"
 
 
 @pytest.mark.parametrize(
@@ -159,11 +152,13 @@ def test_strategy_parameter_conversion_rejects_invalid_values(
         parse_strategy_parameters(strategy, parameters)
 
 
-def test_engine_rejects_parameters_for_a_different_strategy():
+def test_engine_derives_strategy_from_parameter_type():
     parameters = FixedAdditionParameters(D("5"))
 
-    with pytest.raises(ValueError, match="não correspondem"):
-        PricingEngine.calculate(D("10"), "markup_percent", parameters)
+    result = PricingEngine.calculate(D("10"), parameters)
+
+    assert isinstance(result, AvailablePricingResult)
+    assert result.suggested_price == D("15.00")
 
 
 def test_parameter_dataclasses_reject_non_decimal_runtime_values():

@@ -1,30 +1,43 @@
-"""Pure pricing domain. All decimals cross JSON boundaries as strings."""
+"""Coordinate pricing calculations over typed domain inputs and results."""
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP, localcontext
 from typing import Sequence
 from app.modules.pricing.domain import (
+    AvailablePricingResult,
+    CommercialPricingDetails,
+    CommercialStrategy,
     ConditionalExpense,
+    ConditionalExpenseResult,
     CostMultiplierParameters,
-    FixedAdditionParameters,
+    FeeBandBounds,
     FeeProfile,
+    GoalType,
     ManualMarginFeesParameters,
+    MaximumDiscountAvailable,
+    MaximumDiscountResult,
+    MaximumDiscountUnavailable,
+    MinimumAnnouncedPriceResult,
+    MinimumPriceAvailable,
+    MinimumPriceUnavailable,
     MarkupFeesParameters,
     MarkupPercentParameters,
+    PricingResult,
     ProfileMarginFeesParameters,
     ROUNDING_POLICIES,
+    RoundingPolicy,
+    SettlementResult,
+    SimplePricingDetails,
+    SimulationResult,
     StrategyParameters,
     TargetMarginParameters,
+    UnavailablePricingResult,
 )
 from app.modules.pricing.money import (
     MAX_MONEY,
     commercial_round,
     decimal,
     money_round,
-    money_text,
 )
-from app.modules.pricing.validation import (
-    select_fee_band,
-    serialize_strategy_parameters,
-)
+from app.modules.pricing.validation import select_fee_band
 from app.modules.pricing.solver import (
     band_cents,
     effective_price,
@@ -34,7 +47,7 @@ from app.modules.pricing.solver import (
 )
 
 def _commercial_target_gain(
-    strategy: str,
+    strategy: CommercialStrategy,
     percentage: Decimal,
     cost: Decimal,
     price: Decimal,
@@ -56,70 +69,42 @@ def _commercial_target_gain(
 class PricingEngine:
     @staticmethod
     def calculate(
-        cost,
-        strategy,
+        cost: Decimal | None,
         parameters: StrategyParameters,
         *,
         profile: FeeProfile | None = None,
-    ):
-        if isinstance(parameters, MarkupPercentParameters):
-            expected_strategy = "markup_percent"
-        elif isinstance(parameters, TargetMarginParameters):
-            expected_strategy = "target_margin"
-        elif isinstance(
-            parameters,
-            (ManualMarginFeesParameters, ProfileMarginFeesParameters),
-        ):
-            expected_strategy = "margin_fees"
-        elif isinstance(parameters, MarkupFeesParameters):
-            expected_strategy = "markup_fees"
-        elif isinstance(parameters, CostMultiplierParameters):
-            expected_strategy = "cost_multiplier"
-        elif isinstance(parameters, FixedAdditionParameters):
-            expected_strategy = "fixed_addition"
-        else:
-            raise ValueError("Parâmetros de precificação inválidos.")
-
-        if strategy != expected_strategy:
-            raise ValueError("Os parâmetros não correspondem à estratégia.")
-
+    ) -> PricingResult:
         policy = parameters.rounding
-        result = {"status": "unavailable", "reason": None, "base_cost": None,
-                  "strategy_key": strategy,
-                  "parameters": serialize_strategy_parameters(parameters),
-                  "price_before_adjustment": None, "suggested_price": None, "adjustment": None, "details": {}}
         if cost is None:
-            return result | {"reason": "Custo-base indisponível."}
+            return UnavailablePricingResult(
+                base_cost=None,
+                parameters=parameters,
+                reason="Custo-base indisponível.",
+            )
         # Calculated costs can have more decimal places than user input.
         if not isinstance(cost, Decimal) or not cost.is_finite() or cost < 0:
             raise ValueError("Custo-base inválido.")
-        result["base_cost"] = str(cost)
         if isinstance(
             parameters,
             (MarkupFeesParameters, ProfileMarginFeesParameters),
         ):
             if profile is None:
-                return result | {
-                    "reason": "Perfil comercial indisponível."
-                }
+                return UnavailablePricingResult(
+                    base_cost=cost,
+                    parameters=parameters,
+                    reason="Perfil comercial indisponível.",
+                )
 
             if cost > MAX_MONEY:
-                return result | {
-                    "reason": "Cálculo excede o limite monetário."
-                }
-
-            percentage = (
-                parameters.margin
-                if isinstance(parameters, ProfileMarginFeesParameters)
-                else parameters.percentage
-            )
+                return UnavailablePricingResult(
+                    base_cost=cost,
+                    parameters=parameters,
+                    reason="Cálculo excede o limite monetário.",
+                )
 
             return PricingEngine._calculate_with_profile(
                 cost,
-                strategy,
-                percentage,
-                policy,
-                result,
+                parameters,
                 profile,
             )
         with localcontext() as context:
@@ -137,10 +122,18 @@ class PricingEngine:
             else:
                 raw = cost + parameters.addition
             if raw > MAX_MONEY or cost > MAX_MONEY:
-                return result | {"reason": "Cálculo excede o limite monetário."}
+                return UnavailablePricingResult(
+                    base_cost=cost,
+                    parameters=parameters,
+                    reason="Cálculo excede o limite monetário.",
+                )
             final = commercial_round(raw, policy)
             if final > MAX_MONEY:
-                return result | {"reason": "Arredondamento excede o limite monetário."}
+                return UnavailablePricingResult(
+                    base_cost=cost,
+                    parameters=parameters,
+                    reason="Arredondamento excede o limite monetário.",
+                )
             fees = (
                 final * parameters.fees / 100
                 if isinstance(parameters, ManualMarginFeesParameters)
@@ -156,20 +149,36 @@ class PricingEngine:
                 if final
                 else None
             )
-            return result | {"status": "available", "base_cost": str(cost),
-                "price_before_adjustment": str(raw), "suggested_price": str(final),
-                "adjustment": str(final - raw), "details": {"rounding": policy,
-                "fees_amount": str(fees), "resulting_margin_percent": str(margin) if margin is not None else None}}
+            return AvailablePricingResult(
+                base_cost=cost,
+                parameters=parameters,
+                price_before_adjustment=raw,
+                suggested_price=final,
+                adjustment=final - raw,
+                details=SimplePricingDetails(
+                    rounding=policy,
+                    fees_amount=fees,
+                    resulting_margin_percent=margin,
+                ),
+            )
 
     @staticmethod
     def _calculate_with_profile(
         cost: Decimal,
-        strategy: str,
-        percentage: Decimal,
-        policy: str,
-        result: dict,
+        parameters: MarkupFeesParameters | ProfileMarginFeesParameters,
         profile: FeeProfile,
-    ) -> dict:
+    ) -> PricingResult:
+        policy = parameters.rounding
+        percentage = (
+            parameters.margin
+            if isinstance(parameters, ProfileMarginFeesParameters)
+            else parameters.percentage
+        )
+        strategy: CommercialStrategy = (
+            "margin_fees"
+            if isinstance(parameters, ProfileMarginFeesParameters)
+            else "markup_fees"
+        )
         raw = resolve_commercial_price(
             cost,
             strategy,
@@ -178,9 +187,11 @@ class PricingEngine:
         )
 
         if raw is None:
-            return result | {
-                "reason": "Nenhuma faixa permite alcançar a meta."
-            }
+            return UnavailablePricingResult(
+                base_cost=cost,
+                parameters=parameters,
+                reason="Nenhuma faixa permite alcançar a meta.",
+            )
 
         final = raw
 
@@ -194,9 +205,11 @@ class PricingEngine:
             )
 
         if final is None:
-            return result | {
-                "reason": "Nenhum preço atende à política de arredondamento."
-            }
+            return UnavailablePricingResult(
+                base_cost=cost,
+                parameters=parameters,
+                reason="Nenhum preço atende à política de arredondamento.",
+            )
 
         settlement = PricingEngine.settlement(
             cost,
@@ -204,7 +217,8 @@ class PricingEngine:
             profile,
         )
 
-        fees = Decimal(settlement["total_fees"])
+        # Settlement historically exposes total_fees at cent precision.
+        fees = money_round(settlement.total_fees)
 
         with localcontext() as context:
             context.prec = 60
@@ -223,35 +237,31 @@ class PricingEngine:
                 fees,
             )
 
-            return result | {
-                "status": "available",
-                "price_before_adjustment": money_text(raw),
-                "suggested_price": money_text(final),
-                "adjustment": money_text(final - raw),
-                "details": {
-                    "rounding": policy,
-                    "fee_source": "profile",
-                    "fees_amount": money_text(fees),
-                    "total_cost": str(total_cost),
-                    "estimated_gain": money_text(gain),
-                    "target_gain": str(target),
-                    "resulting_margin_percent": (
-                        str(margin) if margin is not None else None
-                    ),
-                    "resulting_markup_percent": (
-                        str(markup) if markup is not None else None
-                    ),
-                    "fee_band": settlement["fee_band"],
-                },
-            }
+            return AvailablePricingResult(
+                base_cost=cost,
+                parameters=parameters,
+                price_before_adjustment=raw,
+                suggested_price=final,
+                adjustment=final - raw,
+                details=CommercialPricingDetails(
+                    rounding=policy,
+                    fees_amount=fees,
+                    total_cost=total_cost,
+                    estimated_gain=gain,
+                    target_gain=target,
+                    resulting_margin_percent=margin,
+                    resulting_markup_percent=markup,
+                    fee_band=settlement.fee_band,
+                ),
+            )
     
     @staticmethod
     def settlement(
-        cost,
-        effective_price,
+        cost: Decimal,
+        effective_price: Decimal | str,
         profile: FeeProfile,
         conditional_expenses: Sequence[ConditionalExpense] = (),
-    ):
+    ) -> SettlementResult:
         cost, price = PricingEngine._cost(cost), decimal(effective_price)
         required_rate = profile.mandatory_percent
         required_fixed = profile.mandatory_fixed_fee
@@ -267,7 +277,7 @@ class PricingEngine:
         total_fees = commission + fixed_fee + mandatory_percent_fee + required_fixed
         receipt = (price - total_fees).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         gain = _gain(receipt, cost)
-        conditional = []
+        conditional: list[ConditionalExpenseResult] = []
         conditional_total = Decimal(0)
         for expense in conditional_expenses:
             name = expense.name
@@ -279,45 +289,60 @@ class PricingEngine:
                 amount = min(amount, expense_cap)
             amount += fixed
             conditional_total += amount
-            conditional.append({"name": name, "amount": str(amount),
-                "gain_after_expense": money_text(_gain(receipt - amount, cost))})
-        return {
-            "effective_price": str(price),
-            "fee_band": {
-                "minimum_price": money_text(selected.minimum_price),
-                "maximum_price": (
-                    money_text(selected.maximum_price)
-                    if selected.maximum_price is not None
-                    else None
-                ),
-            },
-            "commission": money_text(commission), "fixed_fee": money_text(fixed_fee),
-            "mandatory_percent_fee": money_text(mandatory_percent_fee),
-            "mandatory_fixed_fee": money_text(required_fixed), "total_fees": money_text(total_fees),
-            "estimated_receipt": money_text(receipt), "estimated_gain": money_text(gain),
-            "total_fees_with_conditional_expenses": money_text(total_fees + conditional_total),
-            "conditional_expenses": conditional, "conditional_expenses_total": str(conditional_total),
-            "gain_after_all_conditional_expenses": money_text(_gain(receipt - conditional_total, cost)),
-        }
+            conditional.append(
+                ConditionalExpenseResult(
+                    name=name,
+                    amount=amount,
+                    gain_after_expense=_gain(receipt - amount, cost),
+                )
+            )
+        return SettlementResult(
+            effective_price=price,
+            fee_band=FeeBandBounds(
+                minimum_price=selected.minimum_price,
+                maximum_price=selected.maximum_price,
+            ),
+            commission=commission,
+            fixed_fee=fixed_fee,
+            mandatory_percent_fee=mandatory_percent_fee,
+            mandatory_fixed_fee=required_fixed,
+            total_fees=total_fees,
+            estimated_receipt=receipt,
+            estimated_gain=gain,
+            total_fees_with_conditional_expenses=total_fees + conditional_total,
+            conditional_expenses=tuple(conditional),
+            conditional_expenses_total=conditional_total,
+            gain_after_all_conditional_expenses=_gain(
+                receipt - conditional_total,
+                cost,
+            ),
+        )
 
     @staticmethod
     def simulate(
-        cost,
-        announced_price,
-        discount_percent,
+        cost: Decimal,
+        announced_price: Decimal | str,
+        discount_percent: Decimal | str,
         profile: FeeProfile,
         conditional_expenses: Sequence[ConditionalExpense] = (),
-    ):
-        result = PricingEngine.settlement(PricingEngine._cost(cost),
-            effective_price(announced_price, discount_percent),
-            profile,
-            conditional_expenses,
+    ) -> SimulationResult:
+        return SimulationResult(
+            announced_price=decimal(announced_price),
+            discount_percent=decimal(discount_percent),
+            settlement=PricingEngine.settlement(
+                PricingEngine._cost(cost),
+                effective_price(announced_price, discount_percent),
+                profile,
+                conditional_expenses,
+            ),
         )
-        return {"announced_price": money_text(decimal(announced_price)),
-                "discount_percent": str(decimal(discount_percent)), **result}
 
     @staticmethod
-    def target_gain(cost, goal_type, goal_value):
+    def target_gain(
+        cost: Decimal,
+        goal_type: GoalType,
+        goal_value: Decimal,
+    ) -> Decimal:
         cost, value = PricingEngine._cost(cost), decimal(goal_value)
         if goal_type == "fixed":
             target = value
@@ -333,15 +358,15 @@ class PricingEngine:
 
     @staticmethod
     def minimum_announced_price(
-        cost,
-        discount_percent,
-        goal_type,
-        goal_value,
+        cost: Decimal,
+        discount_percent: Decimal | str,
+        goal_type: GoalType,
+        goal_value: Decimal,
         profile: FeeProfile,
         *,
-        rounding: str = "none",
+        rounding: RoundingPolicy = "none",
         conditional_expenses: Sequence[ConditionalExpense] = (),
-    ):
+    ) -> MinimumAnnouncedPriceResult:
         cost = PricingEngine._cost(cost)
         discount = decimal(discount_percent)
         if discount > 100:
@@ -376,14 +401,17 @@ class PricingEngine:
                 applied = effective_price(announced, discount)
                 if applied < effective or applied * 100 > high:
                     break
-                promo = PricingEngine.simulate(
+                promotion = PricingEngine.simulate(
                     cost,
                     announced,
                     discount,
                     profile,
                     conditional_expenses,
                 )
-                if Decimal(promo["gain_after_all_conditional_expenses"]) >= target:
+                if (
+                    promotion.settlement.gain_after_all_conditional_expenses
+                    >= target
+                ):
                     regular = PricingEngine.simulate(
                         cost,
                         announced,
@@ -391,24 +419,31 @@ class PricingEngine:
                         profile,
                         conditional_expenses,
                     )
-                    return {"status": "available", "reason": None, "goal_type": goal_type,
-                            "goal_value": str(decimal(goal_value)), "target_gain": money_text(target),
-                            "discount_percent": str(discount), "announced_price": money_text(announced),
-                            "regular": regular, "promotion": promo}
+                    return MinimumPriceAvailable(
+                        goal_type=goal_type,
+                        goal_value=decimal(goal_value),
+                        target_gain=target,
+                        discount_percent=discount,
+                        announced_price=announced,
+                        regular=regular,
+                        promotion=promotion,
+                    )
                 low = int(applied * 100) + 1
-        return {"status": "unavailable", "reason": "Nenhuma faixa permite alcançar a meta.",
-                "target_gain": str(target), "announced_price": None}
+        return MinimumPriceUnavailable(
+            reason="Nenhuma faixa permite alcançar a meta.",
+            target_gain=target,
+        )
 
     @staticmethod
     def maximum_discount(
-        announced_price,
-        cost,
-        goal_type,
-        goal_value,
+        announced_price: Decimal | str,
+        cost: Decimal,
+        goal_type: GoalType,
+        goal_value: Decimal,
         profile: FeeProfile,
         *,
         conditional_expenses: Sequence[ConditionalExpense] = (),
-    ):
+    ) -> MaximumDiscountResult:
         price, cost = decimal(announced_price), PricingEngine._cost(cost)
         target = PricingEngine.target_gain(cost, goal_type, goal_value)
         max_cents = int(effective_price(price, Decimal(0)) * 100)
@@ -446,29 +481,34 @@ class PricingEngine:
                     profile,
                     conditional_expenses,
                 )
-                if Decimal(result["gain_after_all_conditional_expenses"]) >= target:
-                    return {"status": "available", "reason": None, "goal_type": goal_type,
-                            "target_gain": str(target), "maximum_discount_percent": str(discount),
-                            "simulation": result}
+                if result.settlement.gain_after_all_conditional_expenses >= target:
+                    return MaximumDiscountAvailable(
+                        goal_type=goal_type,
+                        target_gain=target,
+                        maximum_discount_percent=discount,
+                        simulation=result,
+                    )
                 low = applied + 1
-        return {"status": "unavailable", "reason": "Nenhum desconto viável.",
-                "target_gain": str(target), "maximum_discount_percent": None}
+        return MaximumDiscountUnavailable(
+            reason="Nenhum desconto viável.",
+            target_gain=target,
+        )
 
     @staticmethod
-    def _cost(cost):
+    def _cost(cost: Decimal) -> Decimal:
         if not isinstance(cost, Decimal) or not cost.is_finite() or cost < 0 or cost > MAX_MONEY:
             raise ValueError("Custo-base inválido.")
         return cost
 
 
-def _gain(receipt, cost):
+def _gain(receipt: Decimal, cost: Decimal) -> Decimal:
     with localcontext() as context:
         context.prec = 60
         gain = money_round(receipt - cost)
     return gain if gain else Decimal("0.00")
 
 
-def _percentage_fee(price, rate):
+def _percentage_fee(price: Decimal, rate: Decimal) -> Decimal:
     with localcontext() as context:
         context.prec = 60
         return money_round(price * rate / 100)

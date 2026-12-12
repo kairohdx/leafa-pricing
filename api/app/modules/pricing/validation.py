@@ -121,7 +121,6 @@ def parse_strategy_parameters(
                 rounding=validate_rounding_policy(
                     data.get("rounding", "none")
                 ),
-                fee_source=fee_source,
             )
 
         _require_parameter_keys(data, {"margin"}, optional)
@@ -130,7 +129,6 @@ def parse_strategy_parameters(
             rounding=validate_rounding_policy(
                 data.get("rounding", "none")
             ),
-            fee_source=fee_source,
         )
 
     if strategy == "markup_fees":
@@ -161,47 +159,6 @@ def parse_strategy_parameters(
         )
 
     raise ValueError("Estratégia desconhecida.")
-
-
-def serialize_strategy_parameters(
-    parameters: StrategyParameters,
-) -> dict[str, str]:
-    serialized: dict[str, str]
-    match parameters:
-        case MarkupPercentParameters(percentage=percentage, rounding=rounding):
-            serialized = {"percentage": str(percentage)}
-        case TargetMarginParameters(margin=margin, rounding=rounding):
-            serialized = {"margin": str(margin)}
-        case ManualMarginFeesParameters(
-            margin=margin,
-            fees=fees,
-            fixed_cost=fixed_cost,
-            fee_source=fee_source,
-            rounding=rounding,
-        ):
-            serialized = {
-                "margin": str(margin),
-                "fees": str(fees),
-                "fixed_cost": str(fixed_cost),
-                "fee_source": fee_source,
-            }
-        case ProfileMarginFeesParameters(
-            margin=margin,
-            fee_source=fee_source,
-            rounding=rounding,
-        ):
-            serialized = {
-                "margin": str(margin),
-                "fee_source": fee_source,
-            }
-        case MarkupFeesParameters(percentage=percentage, rounding=rounding):
-            serialized = {"percentage": str(percentage)}
-        case CostMultiplierParameters(multiplier=multiplier, rounding=rounding):
-            serialized = {"multiplier": str(multiplier)}
-        case FixedAdditionParameters(addition=addition, rounding=rounding):
-            serialized = {"addition": str(addition)}
-    serialized["rounding"] = rounding
-    return serialized
 
 
 def _require_parameter_keys(

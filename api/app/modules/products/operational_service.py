@@ -215,13 +215,22 @@ def preview_product(db, auth, data):
             reason = "Configure as taxas da sua loja para calcular o ganho estimado por venda."
         else:
             try:
-                gain = PricingEngine.simulate(total, reference, data.discount, profile)["estimated_gain"]
+                gain = money_text(
+                    PricingEngine.simulate(
+                        total,
+                        reference,
+                        data.discount,
+                        profile,
+                    ).settlement.estimated_gain
+                )
                 reason = None
             except ValueError:
                 reason = "Não foi possível calcular o preço com os dados atuais. Confira os custos e a regra de preço."
     return {
         "total_cost": money_text(total) if total is not None else None,
-        "reference_price": reference,
+        "reference_price": (
+            money_text(reference) if reference is not None else None
+        ),
         "effective_price": money_text(effective_price(reference, data.discount)) if reference is not None else None,
         "estimated_gain": gain,
         "reason": reason,
@@ -244,8 +253,17 @@ def list_products(db, auth, params, search, archived):
     items = []
     for product in page.items:
         cost = costs[product.id]
+        reference_price = _price_result(
+            cost["exact_base_cost"],
+            rules.get(product.pricing_rule_id),
+            profile,
+        )
         items.append(OperationalProductSummary(**product.model_dump(), total_cost=cost["base_cost"],
-            reference_price=_price_result(cost["exact_base_cost"], rules.get(product.pricing_rule_id), profile),
+            reference_price=(
+                money_text(reference_price)
+                if reference_price is not None
+                else None
+            ),
             can_delete=product.id not in referenced))
     return {"items": items, "total": page.total, "page": page.page, "page_size": page.page_size}
 

@@ -19,6 +19,8 @@ from app.modules.sales.schemas import SaleRead, SaleSummary
 from app.modules.services.models import Service
 from app.modules.pricing.costs import product_cost, material_cost
 from app.modules.pricing.sales_calculation import calculate
+from app.modules.pricing.serialization import serialize_sales_calculation_result
+from app.modules.pricing.money import decimal
 from app.modules.pricing.commercial import (
     fee_profile,
     capture_fee_profile,
@@ -99,7 +101,12 @@ def build_lines(db, auth, sale_id, inputs):
         elif data.kind == SaleLineKind.MATERIAL:
             component = material_cost(db, auth, record.id, Decimal(1), code)
             captured = {"base_cost": component["cost"], "components": [component], "reason": None}
-        cost = Decimal(captured["base_cost"]) if captured.get("base_cost") is not None else None
+        captured_base_cost = captured.get("base_cost")
+        cost = (
+            decimal(captured_base_cost)
+            if captured_base_cost is not None
+            else None
+        )
         if cost is not None and cost > Decimal("9223372036854.775807"):
             captured = {"base_cost": None, "reason": "Custo excede o limite de armazenamento unitário."}
             cost = None
@@ -113,15 +120,27 @@ def build_lines(db, auth, sale_id, inputs):
 def apply_calculation(sale, lines, costs):
     snapshot = deepcopy(sale.pricing_snapshot) or {}
     result = calculate(lines, costs, snapshot.get("rule"), snapshot.get("fee_profile"),)
-    for line, row in zip(lines, result["lines"], strict=True):
-        row["line_id"] = str(line.id)
-        price = row["pricing"].get("suggested_price")
+    for line, row in zip(lines, result.lines, strict=True):
+        price = row.pricing.suggested_price
         if line.kind != SaleLineKind.SERVICE:
-            line.unit_price_snapshot = Decimal(price) if price is not None and Decimal(price) <= Decimal("9223372036854.775807") else None
-        line.line_total = Decimal(row["suggested_total"]) if row["suggested_total"] is not None else None
-    sale.cost_total = Decimal(result["cost_total"]) if result["cost_total"] is not None else None
-    sale.suggested_total = Decimal(result["suggested_total"]) if result["suggested_total"] is not None else None
-    sale.pricing_snapshot = snapshot | {"calculation_status": "available" if result["suggested_total"] is not None else "unavailable", "calculation": result}
+            line.unit_price_snapshot = (
+                price
+                if price is not None
+                and price <= Decimal("9223372036854.775807")
+                else None
+            )
+        line.line_total = row.suggested_total
+    sale.cost_total = result.cost_total
+    sale.suggested_total = result.suggested_total
+    sale.pricing_snapshot = snapshot | {
+        "calculation_status": (
+            "available" if result.suggested_total is not None else "unavailable"
+        ),
+        "calculation": serialize_sales_calculation_result(
+            result,
+            tuple(line.id for line in lines),
+        ),
+    }
 
 
 def audit(db, auth, sale, action, changes, request_id):
@@ -234,9 +253,7 @@ def preview(db, auth, data):
 
     snapshot = snapshot or {}
 
-    return calculate(
-        lines,
-        costs,
-        snapshot.get("rule"),
-        snapshot.get("fee_profile"),
+    result = calculate(
+        lines, costs, snapshot.get("rule"), snapshot.get("fee_profile")
     )
+    return serialize_sales_calculation_result(result)

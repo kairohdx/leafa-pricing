@@ -13,6 +13,7 @@ from app.modules.pricing.schemas import PricingRuleRead
 from app.modules.pricing.domain import StrategyParameters
 from app.modules.pricing.money import decimal
 from app.modules.pricing.validation import parse_strategy_parameters
+from app.modules.pricing.serialization import serialize_pricing_result
 from app.modules.pricing.commercial import (
     fee_profile,
     calculate_with_profile,
@@ -131,9 +132,5 @@ def preview(db, auth, data):
         else None
     )
 
-    return calculate_with_profile(
-        cost,
-        data.strategy_key,
-        parameters,
-        profile,
-    )
+    result = calculate_with_profile(cost, parameters, profile)
+    return serialize_pricing_result(result)

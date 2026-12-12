@@ -3,7 +3,7 @@ from hashlib import sha256
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import Uuid, bindparam, select, text
+from sqlalchemy import Uuid, bindparam, text
 from sqlalchemy.orm import selectinload
 
 from app.core.dependencies import tenant_statement
@@ -15,6 +15,7 @@ from app.modules.pricing.commercial import (
 )
 from app.modules.pricing.domain import ConditionalExpense
 from app.modules.pricing.engine import PricingEngine
+from app.modules.pricing.money import money_text
 from app.modules.products.models import Product
 from app.modules.pricing.validation import parse_conditional_expense
 
@@ -162,13 +163,16 @@ def list_groups(db, auth, query):
             else:
                 try:
                     gain = PricingEngine.simulate(base, price, query.discount, profile,
-                                                  conditional_expenses=expenses)["gain_after_all_conditional_expenses"]
+                        conditional_expenses=expenses,
+                    ).settlement.gain_after_all_conditional_expenses
                 except ValueError as error:
                     reason = str(error)
         items.append(dict(group_id=_group_id(row.representative, row.signature), product_id=product.id,
                           product_name=product.name, sku=product.sku, pricing_rule_id=product.pricing_rule_id,
-                          product_count=row.product_count, total_cost=cost["base_cost"], reference_price=price,
-                          estimated_gain=gain, reason=reason))
+                          product_count=row.product_count, total_cost=cost["base_cost"],
+                          reference_price=money_text(price) if price is not None else None,
+                          estimated_gain=money_text(gain) if gain is not None else None,
+                          reason=reason))
     return dict(items=items, total=rows[0].group_total, total_products=rows[0].total_products,
                 page=query.page, page_size=query.page_size, marketplace_profile_id=profile_record.id if profile_record else None,
                 discount=query.discount)

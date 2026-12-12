@@ -10,13 +10,18 @@ from app.db import models
 from app.db.base import Base
 from app.db.session import build_engine
 from app.modules.pricing.domain import (
-    ConditionalExpense,
+    ConditionalExpense as DomainConditionalExpense,
     FeeBand,
     FeeProfile,
 )
 from app.modules.pricing.engine import PricingEngine
+from app.modules.pricing.domain import (
+    MaximumDiscountAvailable,
+    MinimumPriceAvailable,
+)
 from app.modules.pricing.groups import list_groups, members
 from app.modules.pricing.groups_router import GroupQuery
+from app.modules.pricing.simulation_schemas import ConditionalExpense
 from app.modules.units.service import seed_catalog
 from app.pagination import PaginationParams
 from tests.test_companies import client
@@ -117,8 +122,8 @@ def assert_grouping(db):
                                                   commission_percent=D("10"), fixed_fee=D("1")))
     db.add(profile)
     db.flush()
-    result = list_groups(db, auth, GroupQuery(search="Beta", discount="0",
-                         expenses=[{"name": "Live", "fixed_amount": "2"}]))
+    result = list_groups(db, auth, GroupQuery(search="Beta", discount=D("0"),
+                         expenses=[ConditionalExpense(name="Live", fixed_amount=D("2"))]))
     assert result["items"][0]["estimated_gain"] == "-5.70"
     stages[0].cost_per_unit = D("2")
     db.flush()
@@ -147,20 +152,26 @@ def test_rounding_dips_rounding_policy_and_conditional_fees_in_inverse_search():
     # Two 25% charges each jump by one cent simultaneously at R$ 0.02.
     band = FeeBand(D("0"), None, D("25"), D("0"))
     profile = FeeProfile((band,), mandatory_percent=D("25"))
-    result = PricingEngine.minimum_announced_price(D("0"), "0", "fixed", "0.01", profile)
-    assert result["announced_price"] == "0.01"
-    assert PricingEngine.simulate(D("0"), "0.02", "0", profile)["estimated_gain"] == "0.00"
-    capped = [ConditionalExpense("Live", D("10"), D("1"), D("0.50"))]
+    result = PricingEngine.minimum_announced_price(D("0"), D("0"), "fixed", D("0.01"), profile)
+    assert isinstance(result, MinimumPriceAvailable)
+    assert result.announced_price == D("0.01")
+    assert PricingEngine.simulate(
+        D("0"), "0.02", "0", profile
+    ).settlement.estimated_gain == D("0.00")
+    capped = [DomainConditionalExpense("Live", D("10"), D("1"), D("0.50"))]
     result = PricingEngine.minimum_announced_price(
-        D("4"), "25", "fixed", "0.50", profile, rounding="ending_99",
+        D("4"), D("25"), "fixed", D("0.50"), profile, rounding="ending_99",
         conditional_expenses=capped)
-    assert result["announced_price"].endswith(".99")
-    assert D(result["promotion"]["gain_after_all_conditional_expenses"]) >= D("0.50")
-    before = str(D(result["announced_price"]) - 1)
+    assert isinstance(result, MinimumPriceAvailable)
+    assert result.announced_price.as_tuple().exponent == -2
+    assert result.announced_price % 1 == D("0.99")
+    assert result.promotion.settlement.gain_after_all_conditional_expenses >= D("0.50")
+    before = result.announced_price - 1
     previous = PricingEngine.simulate(D("4"), before, "25", profile, capped)
-    assert D(previous["gain_after_all_conditional_expenses"]) < D("0.50")
-    exact = PricingEngine.maximum_discount("0.02", D("0"), "fixed", "0.01", profile)
-    assert exact["maximum_discount_percent"] == "75.000000"
+    assert previous.settlement.gain_after_all_conditional_expenses < D("0.50")
+    exact = PricingEngine.maximum_discount(D("0.02"), D("0"), "fixed", D("0.01"), profile)
+    assert isinstance(exact, MaximumDiscountAvailable)
+    assert exact.maximum_discount_percent == D("75.000000")
 
 
 def test_group_api_fees_simulations_and_stale_selection(catalog):

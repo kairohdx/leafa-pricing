@@ -11,7 +11,14 @@ from app.modules.pricing.solver import (
     _HALF_RATE,
     resolve_commercial_price,
 )
-from app.modules.pricing.domain import FeeBand, FeeProfile
+from app.modules.pricing.domain import (
+    AvailablePricingResult,
+    CommercialPricingDetails,
+    FeeBand,
+    FeeProfile,
+    SimplePricingDetails,
+    UnavailablePricingResult,
+)
 from app.modules.pricing.validation import parse_strategy_parameters
 
 
@@ -313,30 +320,25 @@ def test_calculate_with_profile(
 ):
     result = PricingEngine.calculate(
         Decimal("16.21"),
-        strategy,
         parse_strategy_parameters(strategy, parameters),
         profile=FeeProfile(tuple(commercial_bands)),
     )
 
-    assert result["status"] == "available"
-    assert result["suggested_price"] == expected_price
-
-    details = result["details"]
-
-    assert details["fee_source"] == "profile"
-    assert details["estimated_gain"] == expected_gain
+    assert isinstance(result, AvailablePricingResult)
+    assert result.suggested_price == Decimal(expected_price)
+    assert isinstance(result.details, CommercialPricingDetails)
+    details = result.details
+    assert details.estimated_gain == Decimal(expected_gain)
 
     if strategy == "markup_fees":
-        assert Decimal(
-            details["resulting_markup_percent"]
-        ) >= 30
+        assert details.resulting_markup_percent is not None
+        assert details.resulting_markup_percent >= 30
     else:
-        assert Decimal(
-            details["resulting_margin_percent"]
-        ) >= 30
+        assert details.resulting_margin_percent is not None
+        assert details.resulting_margin_percent >= 30
 
 
-def test_calculate_legacy_manual_fees(commercial_bands):
+def test_calculate_manual_margin_fees(commercial_bands):
     parameters = {
         "margin": "30",
         "fees": "10",
@@ -346,13 +348,11 @@ def test_calculate_legacy_manual_fees(commercial_bands):
 
     original = PricingEngine.calculate(
         Decimal("16.21"),
-        "margin_fees",
         parse_strategy_parameters("margin_fees", parameters),
     )
 
     explicit_manual = PricingEngine.calculate(
         Decimal("16.21"),
-        "margin_fees",
         parse_strategy_parameters(
             "margin_fees",
             parameters | {"fee_source": "manual"},
@@ -361,16 +361,17 @@ def test_calculate_legacy_manual_fees(commercial_bands):
 
     with_profile = PricingEngine.calculate(
         Decimal("16.21"),
-        "margin_fees",
         parse_strategy_parameters("margin_fees", parameters),
         profile=FeeProfile(tuple(commercial_bands)),
     )
 
-    assert original["status"] == "available"
-    assert original["suggested_price"] == "33.90"
+    assert isinstance(original, AvailablePricingResult)
+    assert original.suggested_price == Decimal("33.90")
+    assert isinstance(original.details, SimplePricingDetails)
 
-    assert explicit_manual["suggested_price"] == "33.90"
-    assert original["details"] == explicit_manual["details"]
+    assert isinstance(explicit_manual, AvailablePricingResult)
+    assert explicit_manual.suggested_price == Decimal("33.90")
+    assert original.details == explicit_manual.details
 
     assert original == with_profile
 
@@ -391,19 +392,16 @@ def test_calculate_legacy_manual_fees(commercial_bands):
 def test_calculate_missing_profile(strategy, parameters):
     result = PricingEngine.calculate(
         Decimal("16.21"),
-        strategy,
         parse_strategy_parameters(strategy, parameters),
     )
 
-    assert result["status"] == "unavailable"
-    assert result["suggested_price"] is None
-    assert result["reason"] == "Perfil comercial indisponível."
+    assert isinstance(result, UnavailablePricingResult)
+    assert result.reason == "Perfil comercial indisponível."
 
 
 def test_calculate_unreachable_target(commercial_bands):
     result = PricingEngine.calculate(
         Decimal("16.21"),
-        "margin_fees",
         parse_strategy_parameters(
             "margin_fees",
             {
@@ -414,5 +412,4 @@ def test_calculate_unreachable_target(commercial_bands):
         profile=FeeProfile(tuple(commercial_bands)),
     )
 
-    assert result["status"] == "unavailable"
-    assert result["suggested_price"] is None
+    assert isinstance(result, UnavailablePricingResult)
