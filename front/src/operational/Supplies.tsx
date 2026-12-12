@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Plus } from 'lucide-react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { useFormAction } from '../api/hooks'
 import type { Unit } from '../pages/catalog/types'
@@ -67,20 +67,24 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
   }
   return <Drawer title={item ? 'Editar material' : 'Novo material'} onClose={onClose} busy={form.busy}
     dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
-    <form className="op-form" onSubmit={submit}>
+    <form className="op-form" noValidate onSubmit={submit}>
       {adding && <p>O material ficará disponível para outros produtos também.</p>}
       <TextInput label="Nome do material" required maxLength={180} value={draft.name}
         onChange={name => { setInvalidName(false); setDraft({ ...draft, name }) }}
         error={invalidName ? 'Informe o nome do material.' : form.fields.name} />
-      <CurrencyInput label={adding ? 'Quanto você pagou? (R$)' : 'Valor da compra (R$)'} required value={draft.purchase_cost}
+      <h3>Como você compra esse material?</h3>
+      <CurrencyInput label="Valor pago" required value={draft.purchase_cost}
         onChange={purchase_cost => setDraft({ ...draft, purchase_cost })} error={form.fields.purchase_cost} />
-      <QuantityInput label={adding ? 'Quantas unidades comprou?' : 'Quantidade comprada'} required value={draft.purchase_quantity}
+      <QuantityInput label="Quantidade inclusa nesse valor" required value={draft.purchase_quantity}
         onChange={purchase_quantity => setDraft({ ...draft, purchase_quantity })} error={form.fields.purchase_quantity}
-        help="Se comprou um pacote com 100 peças, informe 100 e selecione Unidade." />
-      <UnitField label={adding ? 'Unidade de medida' : 'Unidade de compra'} units={units} value={draft.purchase_unit_code}
+        help="Informe a quantidade que você recebe pelo valor indicado, mesmo que compre em pacotes." />
+      <UnitField label="Unidade de medida" units={units} value={draft.purchase_unit_code}
         baseCode={item?.purchase_unit_code} onChange={purchase_unit_code => setDraft({ ...draft, purchase_unit_code,
           purchase_quantity: draft.purchase_unit_code ? '' : draft.purchase_quantity })}
         error={form.fields.purchase_unit_code} />
+      {validCost != null && validQuantity != null && draft.purchase_unit_code && <p className="op-purchase-summary" role="status">
+        Você paga <strong className="op-money-value">{money(validCost)}</strong> por {decimal(validQuantity)} {draft.purchase_unit_code}.
+      </p>}
       <div className="op-notice"><strong>Custo por unidade</strong>
         <span>{unitMoney(newCost ?? (!costChange ? item?.unit_cost : undefined))}</span>
         {economy && stale && previewBody && <Button onClick={() => setManualPreview(previewBody)}>Calcular</Button>}
@@ -125,7 +129,7 @@ export function StageDrawer({ item, adding, onClose, onSaved }: DrawerProps<Oper
   }
   return <Drawer title={item ? 'Editar etapa de produção' : 'Nova etapa de produção'} onClose={onClose} busy={form.busy}
     dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
-    <form className="op-form" onSubmit={submit}>
+    <form className="op-form" noValidate onSubmit={submit}>
       {adding && <p>A etapa ficará disponível para outros produtos também.</p>}
       <TextInput label="Nome da etapa" value={draft.name} required maxLength={180} onChange={name => {
         setInvalidName(false)
@@ -189,7 +193,7 @@ function Materials() {
     </tr></thead><tbody>{list.data.items.map(item => <tr key={item.id}>
       <th scope="row">{item.name}</th><td className="op-amount">{money(item.purchase_cost)}</td>
       <td>{decimal(item.purchase_quantity)} {item.purchase_unit_code}</td><td className="op-amount">{unitMoney(item.unit_cost)}</td>
-      <td>{item.product_count ?? 'Indisponível'}</td>{admin && <td><Button onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}>Editar</Button></td>}
+      <td>{item.product_count ?? 'Indisponível'}</td>{admin && <td><Button className="op-table-action" onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}><Pencil size={14} aria-hidden="true" />Editar</Button></td>}
     </tr>)}</tbody></table></div> : <p className="op-panel">{list.search ? 'Não encontramos materiais com esse nome.' : 'Cadastre seu primeiro material para começar.'}</p>}
       <Pager page={list.data} onChange={list.onChange} /></>}
     {drawer && <><Status loading={units.loading} error={units.error} retry={units.reload} message={units.loading ? 'Carregando unidades...' : undefined} />
@@ -212,12 +216,12 @@ function Stages() {
     <Status loading={list.loading} error={list.error} retry={list.reload} message={list.loading ? 'Carregando etapas...' : undefined} />
     {message && <Status message={message} />}
     {list.data && <>{list.data.items.length ? <div className="op-table-wrap"><table className="op-table"><thead><tr>
-      <th scope="col">Etapa</th><th scope="col">Custo por unidade</th><th scope="col">Descrição</th><th scope="col">Produtos</th>{admin && <th scope="col">Ações</th>}
+      <th scope="col">Etapa</th><th scope="col">Custo por unidade</th><th scope="col">Produtos</th>{admin && <th scope="col">Ações</th>}
     </tr></thead><tbody>{list.data.items.map(item => <tr key={item.id}>
-      <th scope="row">{item.name}</th><td className="op-amount">{money(item.cost_per_unit)}</td><td>{item.description || '—'}</td>
+      <th scope="row">{item.name}</th><td className="op-amount">{money(item.cost_per_unit)}</td>
       <td>{item.product_count ?? 'Indisponível'}</td>{admin && <td><div className="op-actions">
-        <Button onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}>Editar</Button>
-        <Button tone="danger" onClick={() => setRemove(item)} aria-label={'Excluir ' + item.name}>Excluir</Button>
+        <Button className="op-table-action" onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}><Pencil size={14} aria-hidden="true" />Editar</Button>
+        <Button className="op-table-action" tone="danger" onClick={() => setRemove(item)} aria-label={'Excluir ' + item.name}><Trash2 size={14} aria-hidden="true" />Excluir</Button>
       </div></td>}
     </tr>)}</tbody></table></div> : <p className="op-panel">{list.search ? 'Não encontramos etapas com esse nome.' : 'Cadastre sua primeira etapa de produção.'}</p>}
       <Pager page={list.data} onChange={list.onChange} /></>}

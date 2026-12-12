@@ -85,3 +85,23 @@ it('carrega parâmetros canônicos ao editar e troca para taxas manuais sem rest
     }),
   }))
 })
+
+it('apresenta nomes, explicações, exemplos e arredondamento sem termos técnicos', async () => {
+  const person = userEvent.setup()
+  render(<RuleDrawer adding onClose={vi.fn()} onSaved={vi.fn()} />)
+
+  const strategy = screen.getByLabelText('Como calcular o preço')
+  expect(strategy).toHaveDisplayValue('Acréscimo sobre custo produtivo')
+  expect(screen.getByText(/custo produtivo do produto/)).toBeVisible()
+  expect(screen.getByText(/o preço antes do arredondamento é R\$ 130/)).toBeVisible()
+  expect(screen.queryByText(/markup/i)).not.toBeInTheDocument()
+
+  await person.selectOptions(strategy, 'markup_fees')
+  expect(strategy).toHaveDisplayValue('Acréscimo sobre custo total')
+  expect(screen.getByLabelText('Acréscimo sobre custo total (%)')).toBeVisible()
+  expect(screen.getAllByText(/taxas obrigatórias do perfil/i).length).toBeGreaterThan(0)
+  expect(screen.queryByText(/markup/i)).not.toBeInTheDocument()
+
+  await person.selectOptions(screen.getByLabelText('Arredondamento do preço anunciado'), 'ending_90')
+  expect(screen.getByText('O preço anunciado é ajustado para terminar em ,90.')).toBeVisible()
+})

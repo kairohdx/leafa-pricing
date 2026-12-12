@@ -57,19 +57,21 @@ export function useList<T>(path: string, initial = '') {
 
 type Pickable = OperationalMaterial | OperationalStage | Rule
 export function Picker<T extends Pickable>({ path, label, selected = [], onPick, describe, onCancel }: {
-  path: string; label: string; selected?: string[]; onPick: (row: T) => void; describe?: (row: T) => ReactNode; onCancel: () => void
+  path: string; label: string; selected?: string[]; onPick: (row: T) => void; describe?: (row: T) => ReactNode; onCancel?: () => void
 }) {
   const list = useList<T>(path)
-  return <div className="op-panel op-stack"><div className="op-list-heading"><h3>{label}</h3><Button onClick={onCancel}>Cancelar seleção</Button></div>
-    <form className="op-search" onSubmit={list.onSubmit}>
+  return <section className="op-panel op-stack op-picker-panel" aria-label={label}>
+    <div className="op-list-heading"><h3>{label}</h3>{onCancel && <Button onClick={onCancel}>Cancelar seleção</Button>}</div>
+    <form className="op-search op-picker-search" onSubmit={list.onSubmit}>
       <SearchInput label="Buscar pelo nome" value={list.input} onChange={list.setInput} />
       <Button type="submit">Buscar</Button>
     </form>
     <Status loading={list.loading} error={list.error} retry={list.reload} message={list.loading ? 'Carregando opções...' : undefined} />
     {list.data && <><ul className="op-pick-list">{list.data.items.map(row => <li key={row.id}>
-      <Button disabled={selected.includes(row.id)} onClick={() => onPick(row)}>{row.name}{describe && <small>{describe(row)}</small>}</Button>
+      <Button disabled={selected.includes(row.id)} onClick={() => onPick(row)}><span className="op-pick-name">{row.name}</span>
+        {describe && <small>{describe(row)}</small>}</Button>
     </li>)}</ul>
       {!list.loading && !list.error && !list.data.items.length && <p>Nenhuma opção encontrada.</p>}
       <Pager page={list.data} onChange={list.onChange} /></>}
-  </div>
+  </section>
 }

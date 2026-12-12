@@ -13,11 +13,36 @@ const profile = {
 }
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
 
-function groupPage(discount: string) {
+function groupPage(discount: string, productCount = 12) {
   return json({
-    items: [{ group_id: 'group', product_id: 'product', product_name: 'Camiseta', product_count: 12, total_cost: '10',
-      reference_price: '20', estimated_gain: discount === '90' ? '-8.00' : '5.00', pricing_rule_id: 'rule' }],
-    total: 1, total_products: 12, page: 1, page_size: 20, total_pages: 1, marketplace_profile_id: 'fee',
+    items: [{ group_id: 'group', product_id: 'product', product_name: 'Camiseta', product_count: productCount, total_cost: '10',
+      reference_price: '20', estimated_gain: discount === '90' ? '-8.00' : '5.00', pricing_rule_id: 'rule', reason: null }],
+    total: 1, total_products: productCount, page: 1, page_size: 20, total_pages: 1, marketplace_profile_id: 'fee',
+  })
+}
+
+function previewSettlement(discount: string, gain: string) {
+  return {
+    discount_percent: discount, effective_price: '12.16', commission: '0', fixed_fee: '0',
+    mandatory_percent_fee: '0', mandatory_fixed_fee: '0', total_fees: '0', estimated_gain: gain,
+    estimated_receipt: '12.16', gain_after_all_conditional_expenses: gain, conditional_expenses: [],
+    conditional_scenarios: [],
+  }
+}
+
+function groupPreview(totalCost: string) {
+  const conditional = { ...previewSettlement('25', '3'), name: 'Com Live' }
+  const normal = { ...previewSettlement('25', '5'), conditional_scenarios: [conditional] }
+  return json({
+    marketplace_profile_id: 'fee',
+    items: [{
+      reason: null, costs: { total_cost: totalCost }, reference_price: '20', announced_price_used: '20',
+      pricing_rule_id: 'rule', scenarios: [normal, previewSettlement('30', '2')], recommendation: null,
+      discount_limits: {
+        break_even: { maximum_discount_percent: '34.12999', target_gain: '0' },
+        target_gain: { maximum_discount_percent: '31.876', target_gain: '1' },
+      },
+    }],
   })
 }
 
@@ -50,7 +75,8 @@ it('keeps the applied discount and expenses visible until the economy request su
   })
   mount(true)
   expect(await screen.findByText('12 produtos vinculados')).toBeVisible()
-  fireEvent.change(screen.getByLabelText('Desconto da promoção'), { target: { value: '90' } })
+  fireEvent.change(screen.getByLabelText('Desconto global'), { target: { value: '90' } })
+  await userEvent.click(screen.getByText('Despesas'))
   await userEvent.click(await screen.findByRole('checkbox', { name: /Live/ }))
   expect(screen.getByText('Você alterou alguns valores. Calcule novamente para atualizar o resultado.')).toBeVisible()
   expect(requested.mock.calls.filter(([data]) => data.discount === '90')).toHaveLength(0)
@@ -76,7 +102,7 @@ it('ignores an earlier response that arrives after the new discount', async () =
   })
   mount(false)
   expect(await screen.findByText('Ganho com 25%')).toBeVisible()
-  const input = screen.getByLabelText('Desconto da promoção')
+  const input = screen.getByLabelText('Desconto global')
   fireEvent.change(input, { target: { value: '60' } })
   await waitFor(() => expect(oldSignal).toBeDefined())
   fireEvent.change(input, { target: { value: '90' } })
@@ -137,10 +163,11 @@ it('sends a typed temporary markup-with-fees override to the catalog simulation'
   const person = userEvent.setup()
   mount(false, '/?aba=personalizada')
   await person.click(await screen.findByRole('button', { name: 'Camiseta' }))
+  expect(screen.getByRole('button', { name: /Escolher outro produto/ })).toBeVisible()
   await person.click(await screen.findByLabelText('Usar uma regra temporária'))
   await person.selectOptions(screen.getByLabelText('Como calcular o preço'), 'markup_fees')
-  await person.clear(screen.getByLabelText('Markup sobre custo (%)'))
-  await person.type(screen.getByLabelText('Markup sobre custo (%)'), '30')
+  await person.clear(screen.getByLabelText('Acréscimo sobre custo total (%)'))
+  await person.type(screen.getByLabelText('Acréscimo sobre custo total (%)'), '30')
 
   await waitFor(() => {
     const request = fetchMock.mock.calls.find(([path, options]) => {
@@ -155,4 +182,127 @@ it('sends a typed temporary markup-with-fees override to the catalog simulation'
       },
     }))
   })
+
+  fireEvent.change(screen.getByLabelText('Desconto da promoção'), { target: { value: 'inválido' } })
+  expect(screen.queryByRole('region', { name: 'Resultado da simulação' })).not.toBeInTheDocument()
+  expect(screen.queryByText('Calculando preços...')).not.toBeInTheDocument()
+})
+
+it('hides product expansion for single-product groups', async () => {
+  fetchMock.mockImplementation(async (path) => {
+    const url = String(path)
+    if (url.endsWith('/operational/pricing/groups')) return groupPage('25', 1)
+    return fallback(path)
+  })
+  mount(false)
+  expect(await screen.findByText('1 produto vinculado')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Ver produtos' })).not.toBeInTheDocument()
+})
+
+it('loads multiple-product members on demand', async () => {
+  const memberRequest = vi.fn()
+  fetchMock.mockImplementation(async (path) => {
+    const url = String(path)
+    if (url.endsWith('/operational/pricing/groups')) return groupPage('25', 12)
+    if (url.includes('/operational/pricing/groups/group/members?')) {
+      memberRequest(url)
+      return json({ items: [{ id: 'member', name: 'Produto vinculado', sku: 'SKU-1', pricing_rule_id: 'rule' }],
+        total: 1, page: 1, page_size: 20, total_pages: 1, has_next: false, has_previous: false })
+    }
+    return fallback(path)
+  })
+  mount(false)
+  expect(await screen.findByText('12 produtos vinculados')).toBeVisible()
+  expect(memberRequest).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Ver produtos' }))
+  expect(await screen.findByText('Produto vinculado')).toBeVisible()
+  expect(memberRequest).toHaveBeenCalledOnce()
+})
+
+it('truncates discount limits and displays up to six backend-provided cost decimals', async () => {
+  fetchMock.mockImplementation(async (path) => {
+    const url = String(path)
+    if (url.endsWith('/operational/pricing/groups')) return groupPage('25')
+    if (url.endsWith('/groups/group/preview')) return groupPreview('16.212805309734')
+    return fallback(path)
+  })
+  mount(false)
+  await userEvent.click(await screen.findByRole('button', { name: 'Camiseta' }))
+  expect(await screen.findByText('34,12%')).toBeVisible()
+  expect(screen.getByText('31,87%')).toBeVisible()
+  expect(screen.queryByText('34,13%')).not.toBeInTheDocument()
+
+  await userEvent.click(screen.getByText(/Entender o cálculo/))
+  expect(await screen.findByText('R$ 16,21')).toBeVisible()
+  expect(screen.getByText('Custo do produto', { selector: 'dt' })).toBeVisible()
+  expect(screen.getByText('Os valores exibidos são arredondados para facilitar a leitura. Os cálculos utilizam a precisão original dos custos.')).toBeVisible()
+  expect(screen.getByText('Recebimento após comissão e taxas obrigatórias')).toBeVisible()
+  expect(screen.getByText('O recebimento após comissão e taxas obrigatórias não desconta o custo do produto nem as despesas adicionais.')).toBeVisible()
+  expect(screen.queryByText(/16,212805309734/)).not.toBeInTheDocument()
+})
+
+it('reports when the backend contract returns only cents instead of extended cost precision', async () => {
+  fetchMock.mockImplementation(async (path) => {
+    const url = String(path)
+    if (url.endsWith('/operational/pricing/groups')) return groupPage('25')
+    if (url.endsWith('/groups/group/preview')) return groupPreview('16.21')
+    return fallback(path)
+  })
+  mount(false)
+  await userEvent.click(await screen.findByRole('button', { name: 'Camiseta' }))
+  await userEvent.click(await screen.findByText(/Entender o cálculo/))
+  expect(await screen.findByText('Custo do produto', { selector: 'dt' })).toBeVisible()
+  expect(screen.queryByText(/backend|API|contrato/i)).not.toBeInTheDocument()
+  expect(screen.queryByText('Os valores exibidos são arredondados para facilitar a leitura. Os cálculos utilizam a precisão original dos custos.')).not.toBeInTheDocument()
+})
+
+it('lets mouse and keyboard select table rows without changing applied discount or expenses', async () => {
+  fetchMock.mockImplementation(async (path) => {
+    const url = String(path)
+    if (url.endsWith('/operational/pricing/groups')) return groupPage('25')
+    if (url.endsWith('/groups/group/preview')) return groupPreview('16.21')
+    return fallback(path)
+  })
+  const person = userEvent.setup()
+  mount(false)
+  await person.click(await screen.findByRole('button', { name: 'Camiseta' }))
+
+  const appliedDiscount = await screen.findByRole('row', { name: /25%.*Aplicado/ })
+  const otherDiscount = screen.getByRole('row', { name: /30%/ })
+  expect(appliedDiscount).toHaveClass('op-applied-row')
+  await person.click(otherDiscount)
+  expect(otherDiscount).toHaveAttribute('aria-selected', 'true')
+  expect(otherDiscount).not.toHaveClass('op-applied-row')
+  expect(appliedDiscount).toHaveClass('op-applied-row')
+  expect(screen.getByLabelText('Desconto global')).toHaveValue('25')
+
+  await person.click(screen.getByRole('button', { name: 'Comparar despesas' }))
+  const normalRow = await screen.findByRole('row', { name: /Venda normal/ })
+  const expenseRow = screen.getByRole('row', { name: /Com Live/ })
+  expenseRow.focus()
+  await person.keyboard('{Enter}')
+  expect(expenseRow).toHaveAttribute('aria-selected', 'true')
+  expect(expenseRow).not.toHaveClass('op-applied-row')
+  expect(normalRow).toHaveClass('op-applied-row')
+  expect(screen.getByLabelText('Desconto global')).toHaveValue('25')
+  await person.click(screen.getByText('Despesas'))
+  expect(screen.getByRole('checkbox', { name: /Live/ })).not.toBeChecked()
+})
+
+it('shows backend unavailability reasons instead of replacing them with a generic message', async () => {
+  fetchMock.mockImplementation(async (path) => {
+    const url = String(path)
+    if (url.endsWith('/operational/pricing/groups')) return groupPage('25')
+    if (url.endsWith('/groups/group/preview')) return json({
+      marketplace_profile_id: 'fee',
+      items: [{ reason: 'A meta comercial não pode ser atingida.', costs: { total_cost: '10' },
+        reference_price: null, announced_price_used: null, pricing_rule_id: 'rule', scenarios: [],
+        recommendation: null, discount_limits: null }],
+    })
+    return fallback(path)
+  })
+  mount(false)
+  await userEvent.click(await screen.findByRole('button', { name: 'Camiseta' }))
+  expect(await screen.findByText('A meta comercial não pode ser atingida.')).toBeVisible()
+  expect(screen.queryByText(/Não foi possível calcular o preço com os dados atuais/)).not.toBeInTheDocument()
 })

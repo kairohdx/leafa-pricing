@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from '../auth/AuthProvider'
 import { OperationalHome, OperationalLayout, ThemeSelect } from './OperationalLayout'
 import { ProductEditor, ProductList } from './Products'
+import { Settings } from './Settings'
 import { Supplies } from './Supplies'
 import { Button, CopyPrice, CurrencyInput, IntegerInput, PercentageInput, QuantityInput, useQuery } from './ui'
 import { canonicalDecimal, numericPaste } from './numbers'
@@ -21,6 +22,8 @@ const units = [
 const material = { id: 'm1', name: 'Resina', purchase_cost: '70.00', purchase_quantity: '1.000000', purchase_unit_code: 'kg', unit_cost: '70.00', product_count: 2 }
 const stage = { id: 's1', name: 'Corte', cost_per_unit: '5.00', description: null, product_count: 1 }
 const rule = { id: 'r1', name: 'Acréscimo de 25%', strategy_key: 'markup_percent', parameters: { percentage: '25', rounding: 'none' } }
+const feeProfile = { id: 'fee', marketplace_key: 'tiktok_shop', mandatory_percent: '5.000000', mandatory_fixed_fee: '1.00', mandatory_percent_cap: '10.00',
+  bands: [{ minimum_price: '0.00', maximum_price: null, commission_percent: '10.000000', fixed_fee: '2.00' }], conditional_expenses: [] }
 const product = { id: 'p1', name: 'Peça artesanal', sku: 'PECA', description: null, archived_at: null,
   pricing_rule_id: rule.id, pricing_rule: rule, materials: [{ material_id: material.id, quantity: '125', unit_code: 'g' }],
   production_stages: [{ stage, quantity: '1' }], material_records: [material] }
@@ -64,7 +67,7 @@ function mount(path: string) {
       <Route path="produtos/novo" element={<ProductEditor />} />
       <Route path="produtos/:id" element={<ProductEditor />} />
       <Route path="insumos" element={<Supplies />} />
-      <Route path="configuracoes" element={<Config />} />
+      <Route path="configuracoes" element={<><Settings /><Config /></>} />
     </Route>
     <Route index element={<h1>Administração</h1>} />
   </Routes></AuthProvider> }], { initialEntries: [path] })
@@ -85,6 +88,37 @@ beforeEach(() => {
 })
 
 describe('inputs operacionais', () => {
+  it('oculta zeros decimais finais na visualização sem alterar a precisão original', async () => {
+    const person = userEvent.setup()
+    function LoadedValues() {
+      const [rate, setRate] = useState('10.000000')
+      const [fraction, setFraction] = useState('0.125000')
+      const [amount, setAmount] = useState('12.340000')
+      return <div>
+        <PercentageInput label="Taxa" value={rate} scale={12} onChange={setRate} />
+        <PercentageInput label="Fração" value={fraction} scale={12} onChange={setFraction} />
+        <CurrencyInput label="Valor monetário" value={amount} scale={12} onChange={setAmount} />
+        <output data-testid="loaded-values">{[rate, fraction, amount].join('|')}</output>
+      </div>
+    }
+    render(<LoadedValues />)
+
+    const rate = screen.getByLabelText('Taxa')
+    const fraction = screen.getByLabelText('Fração')
+    const amount = screen.getByLabelText('Valor monetário')
+    expect(rate).toHaveValue('10')
+    expect(fraction).toHaveValue('0,125')
+    expect(amount).toHaveValue('12,34')
+    await person.click(rate)
+    expect(rate).toHaveValue('10')
+    expect(screen.getByTestId('loaded-values')).toHaveTextContent('10.000000|0.125000|12.340000')
+    await person.click(amount)
+    expect(amount).toHaveValue('12,340000')
+    fireEvent.blur(amount)
+    expect(amount).toHaveValue('12,34')
+    expect(screen.getByTestId('loaded-values')).toHaveTextContent('10.000000|0.125000|12.340000')
+  })
+
   function Fields() {
     const [price, setPrice] = useState('')
     const [quantity, setQuantity] = useState('')
@@ -96,6 +130,20 @@ describe('inputs operacionais', () => {
       <PercentageInput label="Desconto" value={percent} onChange={setPercent} />
       <IntegerInput label="Inteiro" value={number} onChange={setNumber} max="1000" />
       <output data-testid="values">{[price, quantity, percent, number].join('|')}</output>
+    </div>
+  }
+
+  function FocusFields() {
+    const [price, setPrice] = useState('0')
+    const [percent, setPercent] = useState('0')
+    const [quantity, setQuantity] = useState('4.5')
+    const [optional, setOptional] = useState('')
+    return <div>
+      <CurrencyInput label="Preço" value={price} onChange={setPrice} required />
+      <PercentageInput label="Percentual" value={percent} onChange={setPercent} required />
+      <QuantityInput label="Quantidade" value={quantity} onChange={setQuantity} required />
+      <CurrencyInput label="Limite opcional" value={optional} onChange={setOptional} />
+      <output data-testid="focus-values">{[price, percent, quantity, optional].join('|')}</output>
     </div>
   }
 
@@ -136,6 +184,46 @@ describe('inputs operacionais', () => {
     expect(normalizeSimulation({ startDiscount: 'erro' })).toEqual(defaultSimulation)
   })
 
+  it('limpa zeros ao focar e restaura apenas quando zero é válido', async () => {
+    const person = userEvent.setup()
+    render(<FocusFields />)
+
+    const price = screen.getByLabelText('Preço')
+    await person.click(price)
+    expect(price).toHaveValue('')
+    await person.tab()
+    expect(price).toHaveValue('0,00')
+
+    const percent = screen.getByLabelText('Percentual')
+    expect(percent).toHaveValue('')
+    await person.tab()
+    expect(percent).toHaveValue('0')
+
+    const quantity = screen.getByLabelText('Quantidade')
+    await person.click(quantity)
+    expect(quantity).toHaveValue('4,5')
+    await person.keyboard('{Control>}a{/Control}{Backspace}')
+    await person.tab()
+    expect(quantity).toHaveValue('')
+
+    const optional = screen.getByLabelText('Limite opcional')
+    await person.click(optional)
+    await person.tab()
+    expect(optional).toHaveValue('')
+  })
+
+  it('permite digitar decimais naturalmente e remove zeros à esquerda ao sair', async () => {
+    const person = userEvent.setup()
+    render(<FocusFields />)
+
+    const price = screen.getByLabelText('Preço')
+    await person.click(price)
+    await person.type(price, '04,55')
+    expect(price).toHaveValue('04,55')
+    await person.tab()
+    expect(price).toHaveValue('4,55')
+  })
+
   it('copia texto decimal e informa sucesso apenas após escrever', async () => {
     const person = userEvent.setup()
     const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('blocked'))
@@ -165,6 +253,31 @@ it('mantém preferências por usuário e respeita a ordem do menu', async () => 
   expect(reopened.container.querySelector('.op')).toHaveAttribute('data-economy', 'true')
 })
 
+it('explica taxas e limites e organiza as ações de faixas e despesas no cabeçalho', async () => {
+  const person = userEvent.setup()
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).endsWith('/marketplace-fee-profiles')) return json([feeProfile])
+    return baseline(target, init)
+  })
+  mount('/operacao/configuracoes?aba=taxas')
+
+  expect(await screen.findByLabelText('Taxa percentual obrigatória')).toHaveAccessibleDescription(/percentual descontado/i)
+  expect(screen.getByLabelText('Taxa fixa obrigatória')).toHaveAccessibleDescription(/valor em reais descontado uma vez/i)
+  expect(screen.getByLabelText('Limite monetário da taxa percentual (opcional)')).toHaveAccessibleDescription(/não limita a taxa fixa/i)
+
+  const bands = screen.getByRole('group', { name: 'Comissões por faixa de preço' })
+  await person.click(within(bands).getByRole('button', { name: /Adicionar faixa/ }))
+  expect(within(bands).getByRole('region', { name: 'Faixa 2' })).toBeVisible()
+  expect(within(within(bands).getByRole('region', { name: 'Faixa 1' })).getByLabelText('Comissão (%)'))
+    .toHaveAccessibleDescription(/preço da venda após o desconto/)
+
+  const expenses = screen.getByRole('group', { name: 'Despesas adicionais' })
+  await person.click(within(expenses).getByRole('button', { name: /Adicionar despesa/ }))
+  const expense = within(expenses).getByRole('region', { name: 'Despesa 1' })
+  expect(within(expense).getByLabelText('Valor fixo por venda (R$)')).toHaveAccessibleDescription(/cada cenário que inclui/)
+  expect(within(expense).getByLabelText('Limite monetário do percentual (opcional)')).toHaveAccessibleDescription(/não limita o valor fixo/i)
+})
+
 it('preserva o produto durante o drawer, converte consumo via API e salva a composição em uma requisição', async () => {
   const person = userEvent.setup()
   fetchMock.mockImplementation(async (target, init) => {
@@ -173,15 +286,20 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
   })
   mount('/operacao/produtos/novo')
   await person.type(await screen.findByLabelText('Nome do produto'), 'Produto novo')
+  await person.type(screen.getByLabelText('Código ou SKU (opcional)'), 'SKU-NOVO')
+  const productForm = screen.getByLabelText('Nome do produto').closest('form')
+  expect(productForm).toHaveProperty('noValidate', true)
+  expect(screen.getByRole('button', { name: /Etapa 1: Identificação do produto, atual/ })).toHaveAttribute('aria-current', 'step')
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
   const trigger = await screen.findByRole('button', { name: 'Cadastrar material' })
   await waitFor(() => expect(trigger).toBeEnabled())
   await person.click(trigger)
   const drawer = screen.getByRole('dialog', { name: 'Novo material' })
   await person.type(within(drawer).getByLabelText('Nome do material'), 'Resina')
-  await person.type(within(drawer).getByLabelText('Quanto você pagou? (R$)'), '70')
-  await person.type(within(drawer).getByLabelText('Quantas unidades comprou?'), '1')
+  await person.type(within(drawer).getByLabelText('Valor pago'), '70')
+  await person.type(within(drawer).getByLabelText('Quantidade inclusa nesse valor'), '1')
   await person.selectOptions(within(drawer).getByLabelText('Unidade de medida'), 'kg')
+  expect(within(drawer).getByRole('status')).toHaveTextContent('Você paga R$ 70,00 por 1 kg.')
   await person.click(within(drawer).getByRole('button', { name: 'Salvar e adicionar' }))
   await screen.findByText('Material salvo e adicionado ao produto.')
   expect(trigger).toHaveFocus()
@@ -192,8 +310,9 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
   await waitFor(() => expect(fetchMock.mock.calls.some(([path, options]) =>
     String(path).endsWith('/operational/products/preview') && JSON.parse(String(options?.body)).materials?.[0]?.unit_code === 'g'
     && JSON.parse(String(options?.body)).materials?.[0]?.quantity === '125')).toBe(true))
-  expect(await screen.findByText('Subtotal: R$ 8,75')).toBeInTheDocument()
-  await person.click(screen.getByRole('button', { name: /^Voltar$/ }))
+  expect(await screen.findByText('Subtotal')).toBeInTheDocument()
+  expect(screen.getAllByText('R$ 8,75').length).toBeGreaterThan(0)
+  await person.click(screen.getByRole('button', { name: /Etapa 1: Identificação do produto, concluída/ }))
   expect(screen.getByLabelText('Nome do produto')).toHaveValue('Produto novo')
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
   expect(screen.getByLabelText('Quantidade utilizada')).toHaveValue('125')
@@ -202,12 +321,96 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
   await person.click(screen.getByRole('button', { name: 'Selecionar regra de preço' }))
   await person.click(await screen.findByRole('button', { name: /^Acréscimo de 25%/ }))
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  expect(screen.getByText('SKU-NOVO')).toBeVisible()
   await person.click(screen.getByRole('button', { name: 'Salvar produto' }))
   expect(await screen.findByText('Produto cadastrado com sucesso.')).toBeInTheDocument()
   const calls = fetchMock.mock.calls.filter(([path, options]) => String(path).endsWith('/operational/products') && options?.method === 'POST')
   expect(calls).toHaveLength(1)
-  expect(JSON.parse(String(calls[0][1]?.body))).toEqual({ name: 'Produto novo', sku: null, description: null, pricing_rule_id: 'r1',
+  expect(JSON.parse(String(calls[0][1]?.body))).toEqual({ name: 'Produto novo', sku: 'SKU-NOVO', description: null, pricing_rule_id: 'r1',
     materials: [{ material_id: 'm1', quantity: '125', unit_code: 'g' }], production_stages: [] })
+})
+
+it('abre a edição com etapas acessíveis e carrega a prévia de custos do backend', async () => {
+  const person = userEvent.setup()
+  mount('/operacao/produtos/p1')
+  expect(await screen.findByRole('heading', { name: 'Editar produto' })).toBeVisible()
+  const reviewStep = await screen.findByRole('button', { name: /Etapa 5: Conferir produto, concluída/ })
+  expect(reviewStep).toBeEnabled()
+  await waitFor(() => expect(fetchMock.mock.calls.some(([path, options]) =>
+    String(path).endsWith('/operational/products/preview') && options?.method === 'POST'
+      && JSON.parse(String(options.body)).product_id === 'p1')).toBe(true))
+  await person.click(reviewStep)
+  expect(await screen.findByRole('heading', { name: 'Conferir produto' })).toBeVisible()
+  expect(screen.getByText('Código ou SKU')).toBeVisible()
+  expect(screen.getAllByText('R$ 8,75').length).toBeGreaterThan(0)
+  await person.click(screen.getByRole('button', { name: /Etapa 2: Materiais utilizados, concluída/ }))
+  const quantity = screen.getByLabelText('Quantidade utilizada')
+  await person.clear(quantity)
+  expect(screen.getByRole('button', { name: /Etapa 1: Identificação do produto, concluída/ })).toHaveClass('op-step-complete')
+  expect(screen.getByRole('button', { name: /Etapa 3: Custos de produção, pendente/ })).toBeDisabled()
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  expect(await screen.findByText(/Informe uma quantidade maior que zero/)).toBeVisible()
+  await person.type(quantity, '125')
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  expect(await screen.findByRole('heading', { name: 'Custos de produção' })).toBeVisible()
+})
+
+it('expande e recolhe seletores sem remover materiais ou etapas vinculados', async () => {
+  const person = userEvent.setup()
+  mount('/operacao/produtos/novo')
+  await person.type(await screen.findByLabelText('Nome do produto'), 'Produto com seleções')
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+
+  const addMaterials = screen.getByRole('button', { name: /Adicionar materiais/ })
+  await person.click(addMaterials)
+  const materialPicker = screen.getByRole('region', { name: 'Materiais disponíveis' })
+  expect(within(materialPicker).queryByRole('button', { name: 'Cancelar seleção' })).not.toBeInTheDocument()
+  await person.click(within(materialPicker).getByRole('button', { name: /Resina/ }))
+  await person.click(screen.getByRole('button', { name: /Ocultar materiais/ }))
+  expect(screen.getByRole('heading', { name: 'Resina' })).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Materiais disponíveis' })).not.toBeInTheDocument()
+
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  const addStages = screen.getByRole('button', { name: /Adicionar etapas de produção/ })
+  await person.click(addStages)
+  const stagePicker = screen.getByRole('region', { name: 'Etapas de produção disponíveis' })
+  await person.click(within(stagePicker).getByRole('button', { name: /Corte/ }))
+  await person.click(screen.getByRole('button', { name: /Ocultar etapas de produção/ }))
+  expect(screen.getByRole('heading', { name: 'Corte' })).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Etapas de produção disponíveis' })).not.toBeInTheDocument()
+})
+
+it('mostra a mensagem no campo inválido sem tooltip nativo e bloqueia o avanço', async () => {
+  const person = userEvent.setup()
+  mount('/operacao/produtos/novo')
+  const name = await screen.findByLabelText('Nome do produto')
+  expect(name.closest('form')).toHaveProperty('noValidate', true)
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  expect(await screen.findByText('Informe o nome do produto.')).toBeVisible()
+  expect(name).toHaveFocus()
+  expect(screen.getByRole('button', { name: 'Continuar' })).toBeVisible()
+  expect(fetchMock.mock.calls.some(([path, options]) => String(path).endsWith('/operational/products') && options?.method === 'POST')).toBe(false)
+})
+
+it('usa o motivo da prévia para explicar a indisponibilidade de preço', async () => {
+  const person = userEvent.setup()
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).endsWith('/operational/products/preview') && init?.method === 'POST') return json({
+      ...preview, reason: 'Perfil de taxas do TikTok Shop não configurado.',
+    })
+    return baseline(target, init)
+  })
+  mount('/operacao/produtos/novo')
+  await person.type(await screen.findByLabelText('Nome do produto'), 'Produto sem preço')
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  await person.click(screen.getByRole('button', { name: 'Não tenho custos de produção' }))
+  expect(await screen.findByText('Configure as taxas da sua loja para calcular o preço deste produto.')).toBeVisible()
+  expect(screen.queryByText('Configure as taxas da sua loja para calcular o ganho estimado por venda.')).not.toBeInTheDocument()
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  await person.click(screen.getByRole('button', { name: 'Salvar produto' }))
+  expect(await screen.findByText('Produto cadastrado com sucesso.')).toBeVisible()
+  expect(fetchMock.mock.calls.some(([path, options]) => String(path).endsWith('/operational/products') && options?.method === 'POST')).toBe(true)
 })
 
 it('mantém a composição ao duplicar, limpa o SKU e protege a saída', async () => {
@@ -266,6 +469,51 @@ it('só busca ao enviar no modo econômico e usa paginação de dez itens', asyn
   expect(await screen.findByText('Não encontramos produtos com esse nome ou código.')).toBeInTheDocument()
 })
 
+it('usa ações compactas com rótulos curtos na tabela de produtos', async () => {
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).includes('/operational/products?')) {
+      return json(page([{ ...product, total_cost: '8.75', reference_price: '10.94', can_delete: true }]))
+    }
+    return baseline(target, init)
+  })
+  mount('/operacao/produtos')
+
+  const edit = await screen.findByRole('link', { name: 'Editar' })
+  const simulate = screen.getByRole('link', { name: 'Simular' })
+  expect(edit).toHaveClass('op-table-action')
+  expect(simulate).toHaveClass('op-table-action')
+  expect(screen.queryByRole('link', { name: 'Editar produto' })).not.toBeInTheDocument()
+
+  const trigger = screen.getByRole('button', { name: 'Mais ações para Peça artesanal' })
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  const menuId = trigger.getAttribute('aria-controls')
+  expect(menuId).toBeTruthy()
+  const menu = menuId ? document.getElementById(menuId) : null
+  expect(menu).not.toBeNull()
+  if (!menu) throw new Error('Menu de ações do produto não foi renderizado.')
+  expect(menu).toHaveAttribute('popover', 'auto')
+  expect(within(menu).getByRole('link', { name: 'Duplicar produto', hidden: true })).toBeInTheDocument()
+  expect(within(menu).getByRole('button', { name: 'Desativar produto', hidden: true })).toBeInTheDocument()
+  expect(within(menu).getByRole('button', { name: 'Excluir produto', hidden: true })).toBeInTheDocument()
+})
+
+it('remove a descrição da tabela de etapas, mantendo-a no formulário de edição', async () => {
+  const describedStage = { ...stage, description: 'Corte e acabamento' }
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).includes('/operational/production-stages')) return json(page([describedStage]))
+    return baseline(target, init)
+  })
+  const person = userEvent.setup()
+  mount('/operacao/insumos')
+  await person.click(await screen.findByRole('button', { name: 'Produção' }))
+
+  expect(await screen.findByRole('columnheader', { name: 'Custo por unidade' })).toBeInTheDocument()
+  expect(screen.queryByRole('columnheader', { name: 'Descrição' })).not.toBeInTheDocument()
+  expect(screen.queryByText('Corte e acabamento')).not.toBeInTheDocument()
+  await person.click(screen.getByRole('button', { name: 'Editar Corte' }))
+  expect(screen.getByLabelText('Descrição (opcional)')).toHaveValue('Corte e acabamento')
+})
+
 it('exige confirmação antes de alterar o custo compartilhado', async () => {
   const person = userEvent.setup()
   fetchMock.mockImplementation(async (target, init) => {
@@ -275,7 +523,7 @@ it('exige confirmação antes de alterar o custo compartilhado', async () => {
   mount('/operacao/insumos')
   await person.click(await screen.findByRole('button', { name: 'Editar Resina' }))
   const drawer = screen.getByRole('dialog', { name: 'Editar material' })
-  const price = within(drawer).getByLabelText('Valor da compra (R$)')
+  const price = within(drawer).getByLabelText('Valor pago')
   await person.clear(price)
   await person.type(price, '80')
   await person.click(within(drawer).getByRole('button', { name: 'Salvar alterações' }))
