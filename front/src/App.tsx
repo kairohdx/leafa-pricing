@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './auth/AuthProvider'
 import { AppShell } from './components/AppShell'
@@ -18,6 +19,8 @@ import { NewRulePage, RuleDetailPage, RulesPage } from './pages/trading/Rules'
 import { NewSalePage, SaleDetailPage, SalesPage } from './pages/trading/Sales'
 import { AnalyticsPage } from './pages/reporting/Analytics'
 import { AuditPage, AuditDetailPage } from './pages/reporting/Audit'
+
+const OperationalRoutes = lazy(() => import('./operational/OperationalRoutes'))
 
 function Protected() {
   const auth = useAuth()
@@ -42,7 +45,11 @@ export function App() {
   return <Routes>
     <Route path="/login" element={<LoginRoute />} />
     <Route path="/cadastro" element={auth.status === 'authenticated' ? <Navigate to="/" replace /> : <Register />} />
-    <Route element={<Protected />}><Route element={<AppShell />}>
+    <Route element={<Protected />}>
+      <Route path="operacao/*" element={<Suspense fallback={<main className="standalone"><Feedback message="Preparando seu espaço..." /></main>}>
+        <OperationalRoutes />
+      </Suspense>} />
+      <Route element={<AppShell />}>
       <Route index element={<Overview />} />
       <Route path="indicadores" element={<AnalyticsPage />} />
       <Route path="empresa" element={<CompanyPage />} />

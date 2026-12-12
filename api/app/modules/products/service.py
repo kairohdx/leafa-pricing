@@ -1,4 +1,5 @@
 from fastapi import HTTPException
+from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
@@ -8,6 +9,7 @@ from app.db.types import utc_now
 from app.modules.audit.models import AuditEvent
 from app.modules.materials.models import Material
 from app.modules.materials.service import compatible, editable
+from app.modules.pricing.models import PricingRule
 from app.modules.products.models import Product, ProductMaterial
 from app.modules.production.models import ProductProductionStage
 from app.modules.products.schemas import ProductSummary
@@ -41,6 +43,9 @@ def list_products(db, auth, params, search=None, archived=False):
 
 
 def create(db, auth, data, request_id):
+    if data.pricing_rule_id is not None:
+        rule = get_tenant_record(db, PricingRule, data.pricing_rule_id, auth)
+        editable(rule)
     product = Product(**data.model_dump(), company_id=auth.company_id)
     db.add(product)
     db.flush()
@@ -51,10 +56,14 @@ def edit(db, auth, product_id, data, request_id):
     product = get_tenant_record(db, Product, product_id, auth)
     editable(product)
     changes = {}
+    if "pricing_rule_id" in data.model_fields_set and data.pricing_rule_id is not None:
+        rule = get_tenant_record(db, PricingRule, data.pricing_rule_id, auth)
+        editable(rule)
     for key, value in data.model_dump(exclude_unset=True).items():
         before = getattr(product, key)
         if before != value:
-            changes[key] = {"before": before, "after": value}
+            changes[key] = {"before": str(before) if isinstance(before, UUID) else before,
+                            "after": str(value) if isinstance(value, UUID) else value}
             setattr(product, key, value)
     return finish(db, auth, product, "update", changes, request_id) if changes else detail(db, auth, product_id)
 

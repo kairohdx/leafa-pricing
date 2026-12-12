@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import ROOT
 from app.db.models import Company, Service, User, Sale
 from app.db.session import build_engine
+from tests.test_operational_group_pricing import assert_grouping
 
 
 @pytest.mark.skipif(not os.environ.get("TEST_POSTGRES_URL"), reason="Requires disposable PostgreSQL database")
@@ -44,3 +45,18 @@ def test_postgresql_migration_money_and_tenant_constraints():
     finally:
         engine.dispose()
     command.downgrade(config, "base")
+
+
+@pytest.mark.skipif(not os.environ.get("TEST_POSTGRES_URL"), reason="Requires disposable PostgreSQL database")
+def test_postgresql_grouping_parity():
+    url = os.environ["TEST_POSTGRES_URL"]
+    config = Config(str(ROOT / "api/alembic.ini"))
+    config.attributes["database_url"] = url
+    command.upgrade(config, "head")
+    engine = build_engine(url)
+    try:
+        with Session(engine) as db:
+            assert_grouping(db)
+    finally:
+        engine.dispose()
+        command.downgrade(config, "base")

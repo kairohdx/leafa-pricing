@@ -34,3 +34,6 @@ Exemplo de cadastro:
 `GET /products/{product_id}/cost` soma o custo proporcional dos materiais e os custos atuais das etapas vinculadas. Alterar o custo de uma etapa afeta os cálculos futuros de todos os produtos vinculados.
 
 Vendas capturam nome e custo da etapa no snapshot de precificação. Alterações, vínculos ou desvínculos posteriores não alteram vendas existentes. O custo não é multiplicado por quantidade de lote: cada valor informado corresponde a uma unidade do produto.
+
+
+Os v?nculos de etapa aceitam quantidade decimal positiva, padr?o 1, que multiplica o custo por pe?a. Isso representa etapas repetidas em kits sem duplicar o cadastro. Consulte o [simulador de cat?logo](catalog-simulation.md).

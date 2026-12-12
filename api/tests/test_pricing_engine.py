@@ -3,7 +3,12 @@ from types import SimpleNamespace
 from uuid import UUID
 import pytest
 from sqlalchemy.orm import Session
-from app.modules.pricing.engine import PricingEngine, validate
+from app.modules.pricing.domain import (
+    AvailablePricingResult,
+    UnavailablePricingResult,
+)
+from app.modules.pricing.engine import PricingEngine
+from app.modules.pricing.validation import parse_strategy_parameters
 from app.modules.pricing.costs import CostEngine
 from app.modules.units.conversion import convert
 from app.modules.pricing.models import PricingRule
@@ -27,10 +32,11 @@ from tests.test_sales import sale
     ("fixed_addition", {"addition": "0"}, "0", "0.00"),
 ])
 def test_strategies(strategy, params, cost, expected):
-    result = PricingEngine.calculate(D(cost), strategy, params)
-    assert result["suggested_price"] == expected
-    assert result["status"] == "available"
-    assert D(result["suggested_price"]) >= D(result["price_before_adjustment"])
+    parameters = parse_strategy_parameters(strategy, params)
+    result = PricingEngine.calculate(D(cost), parameters)
+    assert isinstance(result, AvailablePricingResult)
+    assert result.suggested_price == D(expected)
+    assert result.suggested_price >= result.price_before_adjustment
 
 
 @pytest.mark.parametrize("strategy,params", [
@@ -48,7 +54,7 @@ def test_strategies(strategy, params, cost, expected):
 ])
 def test_invalid_parameters(strategy, params):
     with pytest.raises(ValueError):
-        validate(strategy, params)
+        parse_strategy_parameters(strategy, params)
 
 
 @pytest.mark.parametrize("cost,policy,expected", [
@@ -59,15 +65,24 @@ def test_invalid_parameters(strategy, params):
     ("47.991", "ending_99", "48.99"), ("47.99", "ending_99", "47.99"),
 ])
 def test_rounding(cost, policy, expected):
-    result = PricingEngine.calculate(D(cost), "fixed_addition", {"addition": "0", "rounding": policy})
-    assert result["price_before_adjustment"] == cost
-    assert result["suggested_price"] == expected
+    parameters = parse_strategy_parameters(
+        "fixed_addition",
+        {"addition": "0", "rounding": policy},
+    )
+    result = PricingEngine.calculate(D(cost), parameters)
+    assert isinstance(result, AvailablePricingResult)
+    assert result.price_before_adjustment == D(cost)
+    assert result.suggested_price == D(expected)
 
 
 def test_unavailable_and_overflow():
     for cost in (None, D("92233720368547758.07")):
-        result = PricingEngine.calculate(cost, "cost_multiplier", {"multiplier": "2"})
-        assert result["status"] == "unavailable" and result["suggested_price"] is None
+        parameters = parse_strategy_parameters(
+            "cost_multiplier",
+            {"multiplier": "2"},
+        )
+        result = PricingEngine.calculate(cost, parameters)
+        assert isinstance(result, UnavailablePricingResult)
 
 
 def unit(dimension, numerator, denominator=1):
@@ -85,6 +100,16 @@ def unit(dimension, numerator, denominator=1):
 ])
 def test_conversion(source, target, quantity, expected):
     assert convert(D(quantity), source, target) == D(expected)
+
+
+def test_equivalent_large_factors_round_to_the_same_conversion():
+    numerator = 3733073800989720573
+    denominator = 1601468983405878090
+    target = unit("mass", 3186186077639442685, 3678707466672223398)
+    quantity = D("9223372036854.775807")
+    direct = convert(quantity, unit("mass", numerator, denominator), target)
+    scaled = convert(quantity, unit("mass", 2 * numerator, 2 * denominator), target)
+    assert direct == scaled
 
 
 def test_component_cost_and_empty_composition():
@@ -147,7 +172,16 @@ def test_rule_validation_preview_and_legacy_compatibility(catalog):
     client, admin, _ = catalog
     body = {"strategy_key": "target_margin", "parameters": {"margin": "30"}, "base_cost": "100"}
     assert client.post("/pricing-rules/preview", json=body).status_code == 401
-    assert client.post("/pricing-rules/preview", headers=admin, json=body).json()["suggested_price"] == "142.86"
+    preview = client.post(
+        "/pricing-rules/preview",
+        headers=admin,
+        json=body,
+    ).json()
+    assert preview["suggested_price"] == "142.86"
+    assert preview["parameters"] == {
+        "margin": "30",
+        "rounding": "none",
+    }
     for cost in (True, 1.5, "-1", "NaN", "1e100"):
         assert client.post("/pricing-rules/preview", headers=admin, json=body | {"base_cost": cost}).status_code == 422
     for params in ({}, {"margin": "100"}, {"margin": 0.3}, {"margin": "30", "extra": 1}):

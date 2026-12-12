@@ -85,3 +85,21 @@ def test_permissions_and_idempotency(catalog):
     with Session(client.app.state.engine) as db:
         events = list(db.scalars(select(AuditEvent).where(AuditEvent.entity_id == UUID(product_id))))
         assert len(events) == 3
+
+
+def test_product_pricing_rule_can_be_shared_and_is_tenant_scoped(catalog):
+    client, admin, other = catalog
+    rule = client.post("/pricing-rules", headers=admin, json={"name": "Markup", "strategy_key": "markup_percent",
+        "parameters": {"percentage": "25"}}).json()
+    second = client.post("/pricing-rules", headers=other, json={"name": "Outra", "strategy_key": "markup_percent",
+        "parameters": {"percentage": "30"}}).json()
+    first_product = product(client, admin, sku="RULE-1", pricing_rule_id=rule["id"])
+    second_product = product(client, admin, sku="RULE-2", pricing_rule_id=rule["id"])
+    assert first_product.status_code == second_product.status_code == 201
+    assert first_product.json()["pricing_rule_id"] == second_product.json()["pricing_rule_id"] == rule["id"]
+    assert product(client, admin, sku="RULE-3", pricing_rule_id=second["id"]).status_code == 404
+    assert client.patch(f"/products/{first_product.json()['id']}", headers=admin,
+                        json={"pricing_rule_id": None}).json()["pricing_rule_id"] is None
+    client.post(f"/pricing-rules/{rule['id']}/archive", headers=admin)
+    assert client.patch(f"/products/{second_product.json()['id']}", headers=admin,
+                        json={"pricing_rule_id": rule["id"]}).status_code == 409

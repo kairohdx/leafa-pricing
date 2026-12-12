@@ -1,3 +1,4 @@
+from math import gcd
 from pathlib import Path
 
 from fastapi import Request
@@ -5,6 +6,16 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+
+
+def _physical_quantity(quantity, numerator, denominator):
+    product = quantity * numerator
+    divisor = gcd(product, denominator)
+    return f"{product // divisor}/{denominator // divisor}"
+
+
+def _lower(value):
+    return value.lower() if value is not None else None
 
 
 def build_engine(database_url: str):
@@ -23,6 +34,8 @@ def build_engine(database_url: str):
         @event.listens_for(engine, "connect")
         def configure_sqlite(connection, _):
             connection.execute("PRAGMA foreign_keys=ON")
+            connection.create_function("leafa_physical_quantity", 3, _physical_quantity, deterministic=True)
+            connection.create_function("leafa_lower", 1, _lower, deterministic=True)
     return engine
 
 

@@ -7,7 +7,6 @@ from app.core.dependencies import CurrentAuth, AdminAuth, Database, get_tenant_r
 from app.modules.pricing import service
 from app.modules.pricing.models import PricingRule
 from app.modules.pricing.schemas import PricingRuleCreate, PricingRuleUpdate, PricingRuleRead, PricingPreview
-from app.modules.pricing.engine import PricingEngine, decimal
 from app.pagination import Page, PaginationParams
 
 router = APIRouter(prefix="/pricing-rules", tags=["Pricing rules"])
@@ -26,10 +25,9 @@ def create(data: PricingRuleCreate, request: Request, db: Database, auth: AdminA
 
 
 @router.post("/preview")
-def preview(data: PricingPreview, auth: CurrentAuth):
+def preview(data: PricingPreview, db: Database, auth: CurrentAuth):
     try:
-        return PricingEngine.calculate(decimal(data.base_cost) if data.base_cost is not None else None,
-                                       data.strategy_key, data.parameters)
+        return service.preview(db, auth, data)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
 

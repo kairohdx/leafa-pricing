@@ -82,12 +82,12 @@ def delete_stage(db, auth, stage_id, request_id):
         raise HTTPException(409, "Production stage is linked to one or more products.") from None
 
 
-def link_stage(db, auth, product_id, stage_id, request_id):
+def link_stage(db, auth, product_id, stage_id, quantity, request_id):
     record_product = product(db, auth, product_id)
     editable(record_product)
     stage = get_tenant_record(db, ProductionStage, stage_id, auth)
     link = ProductProductionStage(company_id=auth.company_id, product_id=record_product.id,
-                                  production_stage_id=stage.id)
+                                  production_stage_id=stage.id, quantity=quantity)
     db.add(link)
     try:
         db.flush()
@@ -97,7 +97,7 @@ def link_stage(db, auth, product_id, stage_id, request_id):
     record_product.updated_at = utc_now()
     audit(db, auth, "product", record_product.id, "production_stage_link", {
         "link_id": str(link.id), "production_stage_id": str(stage.id), "name": stage.name,
-        "cost_per_unit": str(stage.cost_per_unit)}, request_id)
+        "cost_per_unit": str(stage.cost_per_unit), "quantity": str(quantity)}, request_id)
     db.commit()
     db.refresh(link)
     return db.scalar(select(ProductProductionStage).where(ProductProductionStage.id == link.id)

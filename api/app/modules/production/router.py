@@ -54,7 +54,7 @@ def list_product_stages(product_id: UUID, db: Database, auth: CurrentAuth):
 @router.post("/products/{product_id}/production-stages", response_model=ProductProductionStageRead, status_code=201)
 def link_stage(product_id: UUID, data: ProductProductionStageCreate, request: Request,
                db: Database, auth: AdminAuth):
-    return service.link_stage(db, auth, product_id, data.production_stage_id, request.state.request_id)
+    return service.link_stage(db, auth, product_id, data.production_stage_id, data.quantity, request.state.request_id)
 
 
 @router.delete("/products/{product_id}/production-stages/{link_id}", status_code=204)

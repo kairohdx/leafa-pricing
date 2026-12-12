@@ -27,21 +27,7 @@ def create(data: SaleCreate, request: Request, db: Database, auth: CurrentAuth):
 
 @router.post("/preview")
 def preview(data: SalePreview, db: Database, auth: CurrentAuth):
-    from app.modules.pricing.sales_calculation import calculate
-    sale = service.detail(db, auth, data.sale_id) if data.sale_id else None
-    if sale and sale.pricing_rule_id == data.pricing_rule_id:
-        snapshot = sale.pricing_snapshot
-    else:
-        _, snapshot = service.rule_snapshot(db, auth, data.pricing_rule_id)
-    if data.lines is not None:
-        lines, costs = service.build_lines(db, auth, data.sale_id, data.lines)
-    elif sale:
-        lines = list(sale.lines)
-        previous = {row.get("line_id"): row["cost"] for row in (sale.pricing_snapshot or {}).get("calculation", {}).get("lines", [])}
-        costs = [previous.get(str(line.id), {"base_cost": str(line.unit_cost_snapshot) if line.unit_cost_snapshot is not None else None}) for line in lines]
-    else:
-        lines, costs = [], []
-    return calculate(lines, costs, (snapshot or {}).get("rule"))
+    return service.preview(db, auth, data)
 
 
 @router.get("/{sale_id}", response_model=SaleRead)

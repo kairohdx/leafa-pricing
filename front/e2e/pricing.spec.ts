@@ -17,7 +17,7 @@ test('composição, conversão, sugestão e preço manual preservado no históri
   await page.getByRole('button', { name: 'Entrar na minha conta' }).click()
   await expect(page.getByRole('button', { name: 'Sair da conta' })).toBeVisible()
   await page.goto(`/produtos/${product.id}`)
-  await expect(page.getByRole('heading', { name: 'Custo da composição' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Custo total por peça' })).toBeVisible()
   await page.getByText('Ver cálculo detalhado').click()
   await expect(page.getByText(/Custo proporcional: R\$ 35/)).toBeVisible()
   await page.goto('/vendas/nova')

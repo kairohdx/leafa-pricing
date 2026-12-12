@@ -2,7 +2,7 @@ from uuid import UUID
 
 from pydantic import Field
 
-from app.schemas import Money, Name, Patch, Schema, TenantRead
+from app.schemas import Money, Name, Patch, Quantity, Schema, TenantRead
 
 
 class ProductionStageCreate(Schema):
@@ -25,8 +25,10 @@ class ProductProductionStageRead(Schema):
     id: UUID
     product_id: UUID
     production_stage_id: UUID
+    quantity: Quantity
     stage: ProductionStageRead
 
 
 class ProductProductionStageCreate(Schema):
     production_stage_id: UUID
+    quantity: Quantity = 1

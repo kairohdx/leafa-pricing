@@ -38,6 +38,8 @@ As dependências estão em [requirements.txt](../requirements.txt) e [requiremen
 
 ## Estado atual
 
+[Catálogo operacional](operational-catalog.md) mantém a composição do produto em uma transação e permite prévias antes de salvar. O [simulador](catalog-simulation.md) oferece consulta agrupada por composição física em SQLite e PostgreSQL.
+
 Etapas de produção são cadastradas em catálogo reutilizável e vinculadas a produtos; veja [Etapas de produção](production.md).
 
 [Indicadores e séries de vendas](analytics.md) implementados, com período, moeda, dias no fuso da empresa e cobertura de custos. Suíte atual: 99 testes aprovados e 1 ignorado localmente.
@@ -105,3 +107,6 @@ O passo 0 está implementado. Consulte [Inicialização da API](inicializacao.md
 - Configuração e publicação do ambiente de demonstração.
 
 Novos documentos da API deverão ficar em `api/doc/` e ser vinculados neste README.
+
+
+[Simulador de cat?logo e taxas comerciais](catalog-simulation.md): perfis edit?veis, contratos de simula??o, c?lculo em lote e limites da estimativa.

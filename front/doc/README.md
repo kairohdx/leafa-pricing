@@ -8,6 +8,8 @@ Inclui também regras de precificação com controle de versão e vendas com tot
 
 ## Executar
 
+Entre na conta e abra “Área operacional”. Use “Administração” para voltar ao painel. A [entrega da Feat 03](../../doc/feat-03-entrega.md) descreve o cadastro em cinco etapas, o fluxo de precificação e o roteiro de validação.
+
 Pré-requisitos: Python 3.13, Node.js 22.12+ da linha 22 e npm. Dependências exatas estão no lockfile. Veja também o [requisito oficial do Vite](https://vite.dev/guide/).
 
 Na raiz, em Windows ou Linux:
