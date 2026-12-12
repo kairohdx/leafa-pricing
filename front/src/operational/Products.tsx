@@ -6,7 +6,8 @@ import { useFormAction } from '../api/hooks'
 import type { Product } from '../pages/catalog/types'
 import { Picker, UnitField, useList, useUnits, type OperationalMaterial, type OperationalStage } from './catalog'
 import { usePreferences } from './preferences'
-import { RuleDrawer, ruleStrategies, type Rule } from './RuleEditor'
+import { RuleDrawer, type Rule } from './RuleEditor'
+import { configurationRows, strategies, strategyName } from '../pages/trading/PricingCalculator'
 import { MaterialDrawer, StageDrawer } from './Supplies'
 import { Button, Dialog, GuardChanges, Pager, PercentageInput, QuantityInput, SearchInput, SkuInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery } from './ui'
 
@@ -259,7 +260,9 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
   }
   const materialAmount = (id: string) => preview?.materials.find(row => row.material_id === id)?.cost
   const stageAmount = (id: string) => preview?.production_stages.find(row => row.production_stage_id === id)?.cost
-  const selectedStrategy = draft.rule && ruleStrategies[draft.rule.strategy_key as keyof typeof ruleStrategies]
+  const selectedStrategy = draft.rule
+    ? strategies[draft.rule.strategy_key]
+    : undefined
   const dirty = JSON.stringify(initial) !== JSON.stringify(draft) || discount !== simulation.referenceDiscount
 
   return <>
@@ -329,13 +332,11 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
             {draft.rule ? <section className="op-composition-row">
               <div className="op-list-heading"><h3>{draft.rule.name}</h3><Button onClick={() => setDraft({ ...draft, rule: null })}>Remover regra</Button></div>
               {draft.rule.archived_at && <p className="op-warning">Esta regra foi desativada.</p>}
-              <p>{selectedStrategy?.help ?? 'Selecione uma regra válida para calcular o preço de referência.'}</p>
-              {selectedStrategy && <dl className="op-metrics">{Object.entries(selectedStrategy.fields).map(([key, label]) => {
-                const value = draft.rule!.parameters[key]
-                const supported = typeof value === 'string' || typeof value === 'number'
-                return <div key={key}><dt>{label}</dt><dd>{!supported ? 'Indisponível' : key === 'fixed_cost' || key === 'addition' ? money(String(value))
-                  : decimal(String(value)) + (key === 'multiplier' ? '×' : '%')}</dd></div>
-              })}</dl>}
+              <p>{selectedStrategy?.description ?? 'Selecione uma regra para calcular o preço de referência.'}</p>
+              {draft.rule && <dl className="op-metrics">{configurationRows(draft.rule).map(({ label, value, kind }) =>
+                <div key={label}><dt>{label}</dt><dd>{kind === 'money' ? money(value)
+                  : kind === 'number' ? decimal(value) + '×'
+                    : kind === 'percentage' ? decimal(value) + '%' : value}</dd></div>)}</dl>}
             </section> : <p className="op-notice">Selecione uma regra de preço para calcular o preço de referência.</p>}
             {errors.pricing_rule_id && <p className="op-error">{errors.pricing_rule_id}</p>}
             <div className="op-actions"><Button onClick={() => setPicker('rule')}>Selecionar regra de preço</Button>
@@ -371,7 +372,7 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
           onCancel={() => setPicker(undefined)} />}
         {picker === 'rule' && <Picker<Rule> path="/pricing-rules" label="Escolher regra de preço"
           onPick={chooseRule} onCancel={() => setPicker(undefined)}
-          describe={row => row.is_default ? 'Regra padrão' : ruleStrategies[row.strategy_key as keyof typeof ruleStrategies]?.label} />}
+          describe={row => row.is_default ? 'Regra padrão' : strategyName(row.strategy_key)} />}
       </div>
       <aside className="op-panel op-stack op-wizard-summary" aria-label="Resumo de custos">
         <h2>Custo do produto</h2><strong className="op-total">{money(displayed?.total_cost)}</strong>
@@ -385,8 +386,7 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
         <Status loading={query.loading} loadingMessage="Calculando preços..." error={query.error} retry={query.reload} />
         {economy && step > 0 && previewBody && <><Button onClick={() => setManualPreview(previewBody)}>Calcular</Button>
           {pending && manualPreview && <p className="op-warning">Você alterou alguns valores. Calcule novamente para atualizar o resultado.</p>}</>}
-        {preview?.total_cost == null && preview?.reason && <p>Inclua materiais ou etapas de produção para calcular o custo.</p>}
-        {step >= 3 && preview?.total_cost != null && preview.reference_price == null && draft.rule && <p>Não foi possível calcular o preço com os dados atuais. Confira os custos e a regra de preço.</p>}
+        {step >= 3 && preview?.reason && <p className="op-notice" role="status">{preview.reason}</p>}
       </aside>
     </div>
     {drawer === 'material' && units.data && <MaterialDrawer units={units.data} adding onSaved={row => addMaterial(row, true)} onClose={() => setDrawer(undefined)} />}

@@ -21,8 +21,8 @@ function groupPage(discount: string) {
   })
 }
 
-function mount(economy: boolean) {
-  render(<MemoryRouter><AuthProvider><PreferencesContext.Provider value={{
+function mount(economy: boolean, initialEntry = '/') {
+  render(<MemoryRouter initialEntries={[initialEntry]}><AuthProvider><PreferencesContext.Provider value={{
     theme: 'light', setTheme: vi.fn(), economy, setEconomy: vi.fn(), simulation: defaultSimulation, setSimulation: vi.fn(),
   }}><Pricing /></PreferencesContext.Provider></AuthProvider></MemoryRouter>)
 }
@@ -95,4 +95,64 @@ it('includes the exact endpoints and applied discount without creating all expen
   expect(comparisons(expenses).map(row => row.expenses.map(expense => expense.name))).toEqual([
     ['Live'], ['Frete'], ['Afiliados'], ['Live', 'Frete'], ['Live', 'Frete', 'Afiliados'],
   ])
+})
+
+it('sends a typed temporary markup-with-fees override to the catalog simulation', async () => {
+  const product = { id: 'product', name: 'Camiseta', sku: null, pricing_rule_id: null }
+  const pricingPreview = {
+    marketplace_profile_id: 'fee',
+    items: [{
+      reason: null,
+      costs: { total_cost: '10' },
+      reference_price: null,
+      announced_price_used: null,
+      pricing_rule_id: null,
+      scenarios: [{
+        discount_percent: '25',
+        effective_price: '10',
+        commission: '1',
+        fixed_fee: '0',
+        mandatory_percent_fee: '0',
+        mandatory_fixed_fee: '0',
+        total_fees: '1',
+        estimated_gain: '0',
+        estimated_receipt: '9',
+        gain_after_all_conditional_expenses: '0',
+        conditional_expenses: [],
+        conditional_scenarios: [],
+      }],
+      recommendation: null,
+      discount_limits: null,
+    }],
+  }
+  fetchMock.mockImplementation(async (path) => {
+    const url = String(path)
+    if (url.endsWith('/marketplace-fee-profiles')) return json([profile])
+    if (url.includes('/products?')) return json({ items: [product], total: 1, page: 1, page_size: 10, total_pages: 1, has_next: false, has_previous: false })
+    if (url.endsWith('/products/product')) return json(product)
+    if (url.endsWith('/catalog-simulation/preview')) return json(pricingPreview)
+    return fallback(path)
+  })
+
+  const person = userEvent.setup()
+  mount(false, '/?aba=personalizada')
+  await person.click(await screen.findByRole('button', { name: 'Camiseta' }))
+  await person.click(await screen.findByLabelText('Usar uma regra temporária'))
+  await person.selectOptions(screen.getByLabelText('Como calcular o preço'), 'markup_fees')
+  await person.clear(screen.getByLabelText('Markup sobre custo (%)'))
+  await person.type(screen.getByLabelText('Markup sobre custo (%)'), '30')
+
+  await waitFor(() => {
+    const request = fetchMock.mock.calls.find(([path, options]) => {
+      if (!String(path).endsWith('/catalog-simulation/preview')) return false
+      return JSON.parse(String(options?.body)).pricing_override?.strategy_key === 'markup_fees'
+    })
+    expect(request).toBeDefined()
+    expect(JSON.parse(String(request?.[1]?.body))).toEqual(expect.objectContaining({
+      pricing_override: {
+        strategy_key: 'markup_fees',
+        parameters: { percentage: '30', rounding: 'none' },
+      },
+    }))
+  })
 })

@@ -4,8 +4,9 @@ import { useAuth } from '../auth/AuthProvider'
 import { ApiError } from '../api/client'
 import { useFormAction } from '../api/hooks'
 import type { Rule } from '../pages/trading/types'
+import { strategyName } from '../pages/trading/PricingCalculator'
 import { discountSteps, usePreferences } from './preferences'
-import { RuleDrawer, ruleStrategies } from './RuleEditor'
+import { RuleDrawer } from './RuleEditor'
 import { Button, CurrencyInput, Pager, PercentageInput, Status, TextInput, canonicalDecimal, useQuery, type Page } from './ui'
 import { requestBody, type Band, type Expense, type FeeProfile } from './simulation'
 
@@ -164,7 +165,7 @@ function RulesSettings() {
     {result.data && <>
       {!result.data.items.length && <p className="op-muted">Cadastre uma regra para calcular os preços de referência dos produtos.</p>}
       <ul className="op-settings-list">{result.data.items.map(rule => <li key={rule.id}>
-        <div><strong>{rule.name}</strong><p className="op-muted">{ruleStrategies[rule.strategy_key as keyof typeof ruleStrategies]?.label || 'Estratégia indisponível'}{rule.is_default ? ' · Regra padrão' : ''}</p></div>
+        <div><strong>{rule.name}</strong><p className="op-muted">{strategyName(rule.strategy_key)}{rule.is_default ? ' · Regra padrão' : ''}</p></div>
         {admin && <Button tone="secondary" onClick={() => setEditing(rule)}>Editar regra</Button>}
       </li>)}</ul>
       <Pager page={result.data} onChange={setPage} />

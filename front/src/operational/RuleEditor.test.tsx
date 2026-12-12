@@ -1,0 +1,87 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { RuleDrawer } from './RuleEditor'
+import type { Rule } from '../pages/trading/types'
+
+const { api } = vi.hoisted(() => ({ api: vi.fn() }))
+vi.mock('../auth/AuthProvider', () => ({
+  useAuth: () => ({ api, identity: { company: { currency: 'BRL' } } }),
+}))
+
+const savedRule: Rule = {
+  id: 'rule-1',
+  name: 'Margem por perfil',
+  description: null,
+  is_default: false,
+  version: 1,
+  archived_at: null,
+  strategy_key: 'margin_fees',
+  parameters: { fee_source: 'profile', margin: '22.5', rounding: 'ending_99' },
+}
+
+beforeEach(() => {
+  if (!HTMLDialogElement.prototype.showModal) {
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { value(this: HTMLDialogElement) { this.setAttribute('open', '') }, configurable: true },
+      close: { value(this: HTMLDialogElement) { this.removeAttribute('open') }, configurable: true },
+    })
+  }
+})
+
+afterEach(() => api.mockReset())
+
+it('cria regra com taxas de perfil sem enviar campos manuais', async () => {
+  api.mockResolvedValue(savedRule)
+  const person = userEvent.setup()
+  render(<RuleDrawer adding onClose={vi.fn()} onSaved={vi.fn()} />)
+
+  await person.type(screen.getByLabelText('Nome da regra'), 'Margem por perfil')
+  await person.selectOptions(screen.getByLabelText('Como calcular o preço'), 'margin_fees')
+  await person.clear(screen.getByLabelText('Margem (%)'))
+  await person.type(screen.getByLabelText('Margem (%)'), '22,5')
+  await person.selectOptions(screen.getByLabelText('Origem das taxas'), 'profile')
+  expect(screen.queryByLabelText('Taxas/comissões (%)')).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('Custo adicional fixo')).not.toBeInTheDocument()
+  await person.selectOptions(screen.getByLabelText('Arredondamento do preço anunciado'), 'ending_99')
+  await person.click(screen.getByRole('button', { name: 'Salvar e selecionar' }))
+
+  expect(api).toHaveBeenCalledWith('/pricing-rules', expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Margem por perfil',
+      description: null,
+      is_default: false,
+      strategy_key: 'margin_fees',
+      parameters: { fee_source: 'profile', margin: '22.5', rounding: 'ending_99' },
+    }),
+  }))
+})
+
+it('carrega parâmetros canônicos ao editar e troca para taxas manuais sem restaurar valores ocultos', async () => {
+  api.mockResolvedValue({ ...savedRule, parameters: { fee_source: 'manual', margin: '22.5', fees: '0', fixed_cost: '0', rounding: 'ending_99' } })
+  const person = userEvent.setup()
+  render(<RuleDrawer item={savedRule} onClose={vi.fn()} onSaved={vi.fn()} />)
+
+  expect(screen.getByLabelText('Origem das taxas')).toHaveValue('profile')
+  expect(screen.getByLabelText('Margem (%)')).toHaveValue('22,5')
+  expect(screen.getByLabelText('Arredondamento do preço anunciado')).toHaveValue('ending_99')
+  await person.selectOptions(screen.getByLabelText('Origem das taxas'), 'manual')
+  expect(screen.getByLabelText('Taxas/comissões (%)')).toHaveValue('0')
+  expect(screen.getByLabelText('Custo adicional fixo')).toHaveValue('0,00')
+  await person.clear(screen.getByLabelText('Taxas/comissões (%)'))
+  await person.type(screen.getByLabelText('Taxas/comissões (%)'), '10')
+  await person.click(screen.getByRole('button', { name: 'Salvar alterações' }))
+
+  expect(api).toHaveBeenCalledWith('/pricing-rules/rule-1', expect.objectContaining({
+    method: 'PATCH',
+    body: JSON.stringify({
+      name: 'Margem por perfil',
+      description: null,
+      is_default: false,
+      strategy_key: 'margin_fees',
+      parameters: { fee_source: 'manual', margin: '22.5', fees: '10', fixed_cost: '0', rounding: 'ending_99' },
+      expected_version: 1,
+    }),
+  }))
+})

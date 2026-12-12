@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ChevronDown, ChevronRight, Settings2 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { parameterError } from '../pages/trading/PricingCalculator'
+import { configurationErrors } from '../pages/trading/PricingCalculator'
+import type { RuleConfiguration } from '../pages/trading/types'
 import { discountSteps, usePreferences } from './preferences'
 import { RuleFields } from './RuleEditor'
 import { Button, CopyPrice, CurrencyInput, Pager, PercentageInput, SearchInput, SelectInput, Status, canonicalDecimal, decimal, money, useDebounced, useQuery, type Page } from './ui'
@@ -261,23 +262,35 @@ function ProductPicker({ onPick }: { onPick: (product: ProductChoice) => void })
   </div>
 }
 
+type CustomPricingDraft = {
+  announced: string
+  discount: string
+  goal: string
+  kind: 'fixed' | 'markup_percent'
+  names: string[]
+  override: boolean
+  rule: RuleConfiguration
+}
+
 function CustomPricing({ product, profile }: { product: ProductChoice; profile?: FeeProfile }) {
   const { economy, simulation } = usePreferences()
-  const empty = { announced: '', discount: simulation.referenceDiscount, goal: '', kind: 'fixed', names: [] as string[], override: false,
-    rule: { strategy_key: 'markup_percent', parameters: { percentage: '', rounding: 'none' } as Record<string, string> } }
-  const [draft, setDraft] = useState(empty)
+  const empty: CustomPricingDraft = {
+    announced: '',
+    discount: simulation.referenceDiscount,
+    goal: '',
+    kind: 'fixed',
+    names: [],
+    override: false,
+    rule: { strategy_key: 'markup_percent', parameters: { percentage: '', rounding: 'none' } },
+  }
+  const [draft, setDraft] = useState<CustomPricingDraft>(empty)
   const [explicit, setExplicit] = useState('')
   const change = <K extends keyof typeof draft>(key: K, value: typeof draft[K]) => setDraft(current => ({ ...current, [key]: value }))
   const options = profile?.conditional_expenses || []
   const discount = percent(draft.discount)
   const announced = draft.announced ? canonicalDecimal(draft.announced, { scale: 2, allowZero: true }) : ''
   const target = draft.goal ? canonicalDecimal(draft.goal, { scale: draft.kind === 'fixed' ? 2 : 6, max: '1000000000000', allowZero: true }) : ''
-  const ruleErrors = draft.override ? Object.fromEntries(Object.keys(draft.rule.parameters).flatMap(key => {
-    if (key === 'rounding') return []
-    const error = parameterError(key, draft.rule.parameters)
-      || (canonicalDecimal(draft.rule.parameters[key], { scale: 12, max: '92233720368547758.07' }) === null ? 'Confira o limite do valor informado.' : undefined)
-    return error ? [['parameters.' + key, error]] : []
-  })) : {}
+  const ruleErrors = draft.override ? configurationErrors(draft.rule) : {}
   const validRule = !Object.keys(ruleErrors).length
   const valid = discount !== null && announced !== null && target !== null && validRule
   const request = valid ? JSON.stringify({
@@ -306,7 +319,9 @@ function CustomPricing({ product, profile }: { product: ProductChoice; profile?:
       <div className="op-grid op-simulation-fields">
         <CurrencyInput label="Preço anunciado" value={draft.announced} onChange={value => change('announced', value)} help="Preço temporário. Se vazio, a regra define o preço." />
         <PercentageInput label="Desconto da promoção" value={draft.discount} onChange={value => change('discount', value)} error={discount === null ? 'Informe um desconto de 0% a 100%.' : undefined} />
-        <SelectInput label="Tipo de ganho desejado" value={draft.kind} onChange={kind => setDraft(current => ({ ...current, kind, goal: '' }))}>
+        <SelectInput label="Tipo de ganho desejado" value={draft.kind} onChange={kind => {
+          if (kind === 'fixed' || kind === 'markup_percent') setDraft(current => ({ ...current, kind, goal: '' }))
+        }}>
           <option value="fixed">Ganho fixo</option><option value="markup_percent">Acréscimo sobre o custo</option>
         </SelectInput>
         {draft.kind === 'fixed' ? <CurrencyInput label="Ganho desejado" value={draft.goal} onChange={value => change('goal', value)} />
@@ -332,7 +347,9 @@ function CustomPricing({ product, profile }: { product: ProductChoice; profile?:
           ? <>{money(item.recommendation.announced_price)}<CopyPrice value={item.recommendation.announced_price} /></> : 'Nenhum preço viável'}</dd></div>}
         {item.recommendation?.promotion && <div><dt>Ganho estimado com o preço mínimo</dt><dd><Gain value={item.recommendation.promotion.gain_after_all_conditional_expenses} /></dd></div>}
       </dl>
-      {!settlement && <p className="op-notice">{!result.data?.marketplace_profile_id ? withoutFees : !product.pricing_rule_id && !item.announced_price_used ? withoutRule : unavailable}</p>}
+      {!settlement && <p className="op-notice" role="status">{item.reason
+        || (!result.data?.marketplace_profile_id ? withoutFees
+          : !product.pricing_rule_id && !item.announced_price_used ? withoutRule : unavailable)}</p>}
       {gainMessage && <p className="op-notice">{gainMessage}</p>}
       {settlement && <SettlementDetails settlement={settlement} />}
       {item.recommendation?.promotion && <SettlementDetails settlement={item.recommendation.promotion} title="Entender o cálculo do preço mínimo" />}
