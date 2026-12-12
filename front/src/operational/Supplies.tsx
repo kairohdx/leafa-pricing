@@ -67,20 +67,24 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
   }
   return <Drawer title={item ? 'Editar material' : 'Novo material'} onClose={onClose} busy={form.busy}
     dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
-    <form className="op-form" onSubmit={submit}>
+    <form className="op-form" noValidate onSubmit={submit}>
       {adding && <p>O material ficará disponível para outros produtos também.</p>}
       <TextInput label="Nome do material" required maxLength={180} value={draft.name}
         onChange={name => { setInvalidName(false); setDraft({ ...draft, name }) }}
         error={invalidName ? 'Informe o nome do material.' : form.fields.name} />
-      <CurrencyInput label={adding ? 'Quanto você pagou? (R$)' : 'Valor da compra (R$)'} required value={draft.purchase_cost}
+      <h3>Como você compra esse material?</h3>
+      <CurrencyInput label="Valor pago" required value={draft.purchase_cost}
         onChange={purchase_cost => setDraft({ ...draft, purchase_cost })} error={form.fields.purchase_cost} />
-      <QuantityInput label={adding ? 'Quantas unidades comprou?' : 'Quantidade comprada'} required value={draft.purchase_quantity}
+      <QuantityInput label="Quantidade inclusa nesse valor" required value={draft.purchase_quantity}
         onChange={purchase_quantity => setDraft({ ...draft, purchase_quantity })} error={form.fields.purchase_quantity}
-        help="Se comprou um pacote com 100 peças, informe 100 e selecione Unidade." />
-      <UnitField label={adding ? 'Unidade de medida' : 'Unidade de compra'} units={units} value={draft.purchase_unit_code}
+        help="Informe a quantidade que você recebe pelo valor indicado, mesmo que compre em pacotes." />
+      <UnitField label="Unidade de medida" units={units} value={draft.purchase_unit_code}
         baseCode={item?.purchase_unit_code} onChange={purchase_unit_code => setDraft({ ...draft, purchase_unit_code,
           purchase_quantity: draft.purchase_unit_code ? '' : draft.purchase_quantity })}
         error={form.fields.purchase_unit_code} />
+      {validCost != null && validQuantity != null && draft.purchase_unit_code && <p className="op-purchase-summary" role="status">
+        Você paga <strong className="op-money-value">{money(validCost)}</strong> por {decimal(validQuantity)} {draft.purchase_unit_code}.
+      </p>}
       <div className="op-notice"><strong>Custo por unidade</strong>
         <span>{unitMoney(newCost ?? (!costChange ? item?.unit_cost : undefined))}</span>
         {economy && stale && previewBody && <Button onClick={() => setManualPreview(previewBody)}>Calcular</Button>}
@@ -125,7 +129,7 @@ export function StageDrawer({ item, adding, onClose, onSaved }: DrawerProps<Oper
   }
   return <Drawer title={item ? 'Editar etapa de produção' : 'Nova etapa de produção'} onClose={onClose} busy={form.busy}
     dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
-    <form className="op-form" onSubmit={submit}>
+    <form className="op-form" noValidate onSubmit={submit}>
       {adding && <p>A etapa ficará disponível para outros produtos também.</p>}
       <TextInput label="Nome da etapa" value={draft.name} required maxLength={180} onChange={name => {
         setInvalidName(false)

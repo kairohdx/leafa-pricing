@@ -126,10 +126,10 @@ function NumericInput({ kind, label, value, onChange, help, error, scale = 6, ma
   }
   const options = { scale, max, allowZero }
   const normalized = canonicalDecimal(value, options)
-  const hint = (badPaste && 'Confira o separador decimal do valor colado.')
+  const hint = error || (badPaste && 'Confira o separador decimal do valor colado.')
     || (visited && !value && props.required && 'Preencha este campo.')
     || (visited && value && normalized == null && (scale === 0 ? 'Informe um número inteiro válido.' : 'Informe um valor válido com até ' + scale + ' casas decimais.'))
-    || error || undefined
+    || undefined
   const formatted = normalized == null ? value : formatInput(normalized, kind === 'currency' ? Math.min(2, scale) : 0)
   const invalidValue = Boolean(value && normalized == null)
   useEffect(() => {

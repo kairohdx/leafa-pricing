@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Calculator, Ellipsis, Pencil, Plus } from 'lucide-react'
+import { Calculator, ChevronDown, Ellipsis, Pencil, Plus } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { useFormAction } from '../api/hooks'
 import type { Product } from '../pages/catalog/types'
@@ -184,13 +184,15 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
   const [initial] = useState(() => newDraft(source, editing))
   const [draft, setDraft] = useState(initial)
   const [step, setStep] = useState(0)
-  const [furthest, setFurthest] = useState(0)
+  const [furthest, setFurthest] = useState(() => editing ? 4 : 0)
+  const [validatedSteps, setValidatedSteps] = useState<number[]>(() => editing ? [0, 1, 2, 3, 4] : [])
   const [drawer, setDrawer] = useState<'material' | 'stage' | 'rule'>()
   const [picker, setPicker] = useState<'material' | 'stage' | 'rule'>()
   const [validation, setValidation] = useState<Record<string, string>>({})
   const [message, setMessage] = useState('')
   const [discount, setDiscount] = useState(simulation.referenceDiscount)
   const [manualPreview, setManualPreview] = useState<string>()
+  const [editingPreview, setEditingPreview] = useState(editing)
   const heading = useRef<HTMLHeadingElement>(null)
   const form = useFormAction()
   const normalizedDiscount = canonicalDecimal(discount, { scale: 6, max: '100' })
@@ -200,9 +202,10 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
   const previewBody = validBody ? JSON.stringify({ ...body, discount: normalizedDiscount,
     ...(editing ? { product_id: source!.id } : {}) }) : undefined
   const debouncedBody = useDebounced(previewBody)
-  const activeBody = economy ? manualPreview : debouncedBody
-  const query = useQuery<ProductPreview>(step > 0 && activeBody && previewBody ? '/operational/products/preview' : null, activeBody)
-  const pending = step > 0 && previewBody !== undefined && activeBody !== previewBody
+  const activeBody = economy && !editingPreview ? manualPreview : debouncedBody
+  const shouldPreview = step > 0 || editing
+  const query = useQuery<ProductPreview>(shouldPreview && activeBody && previewBody ? '/operational/products/preview' : null, activeBody)
+  const pending = shouldPreview && previewBody !== undefined && activeBody !== previewBody
   const preview = query.current && !pending ? query.data : undefined
   const displayed = preview ?? (previewBody ? query.data : undefined)
   const errors = { ...form.fields, ...validation }
@@ -212,6 +215,16 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
     setPicker(undefined)
     setMessage('')
     requestAnimationFrame(() => heading.current?.focus())
+  }
+  function focusInvalidField() {
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.op-product-form [aria-invalid="true"]')?.focus())
+  }
+  function invalidateFrom(index: number) {
+    setValidatedSteps(previous => previous.filter(validated => validated < index))
+    setFurthest(previous => Math.min(previous, index))
+    setValidation({})
+    if (editingPreview) setManualPreview(previous => previous ?? previewBody)
+    setEditingPreview(false)
   }
   function issuesFor(current: number) {
     if (current === 0) return !draft.name.trim() ? { name: 'Informe o nome do produto.' } : {}
@@ -234,16 +247,20 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
   function advance() {
     const issues = issuesFor(step)
     setValidation(issues)
-    if (Object.keys(issues).length) return
+    if (Object.keys(issues).length) { focusInvalidField(); return }
     const next = step + 1
+    setValidatedSteps(previous => previous.includes(step) ? previous : [...previous, step])
     setFurthest(previous => Math.max(previous, next))
     changeStep(next)
   }
   function goToCompleted(next: number) {
     if (next > step) {
-      const issues = issuesFor(step)
-      setValidation(issues)
-      if (Object.keys(issues).length) return
+      for (const current of [0, 1, 2, 3, 4].slice(step, next)) {
+        const issues = issuesFor(current)
+        setValidation(issues)
+        if (Object.keys(issues).length) { focusInvalidField(); return }
+        setValidatedSteps(previous => previous.includes(current) ? previous : [...previous, current])
+      }
     }
     changeStep(next)
   }
@@ -252,7 +269,7 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
     if (step < 4) { advance(); return }
     for (const current of [0, 1, 2, 3]) {
       const issues = issuesFor(current)
-      if (Object.keys(issues).length) { setValidation(issues); changeStep(current); return }
+      if (Object.keys(issues).length) { setValidation(issues); changeStep(current); focusInvalidField(); return }
     }
     await form.run(async () => {
       await api<Product>('/operational/products' + (editing ? '/' + source!.id : ''), {
@@ -263,19 +280,20 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
   }
   function addMaterial(item: OperationalMaterial, created = false) {
     setDraft(previous => ({ ...previous, materials: [...previous.materials, { item, quantity: '1', unit_code: item.purchase_unit_code }] }))
-    setPicker(undefined); setDrawer(undefined)
+    invalidateFrom(1); setDrawer(undefined)
     if (created) setMessage('Material salvo e adicionado ao produto.')
   }
   function addStage(item: OperationalStage, created = false) {
     setDraft(previous => ({ ...previous, stages: [...previous.stages, { item, quantity: '1' }] }))
-    setPicker(undefined); setDrawer(undefined)
+    invalidateFrom(2); setDrawer(undefined)
     if (created) setMessage('Etapa salva e adicionada ao produto.')
   }
   function chooseRule(rule: Rule) {
     setDraft(previous => ({ ...previous, rule }))
-    setPicker(undefined); setDrawer(undefined)
+    invalidateFrom(3); setPicker(undefined); setDrawer(undefined)
   }
   function editMaterial(index: number, changes: Partial<MaterialRow>) {
+    invalidateFrom(1)
     setDraft(previous => ({ ...previous, materials: previous.materials.map((row, rowIndex) => rowIndex === index ? { ...row, ...changes } : row) }))
   }
   const materialAmount = (id: string) => preview?.materials.find(row => row.material_id === id)?.cost
@@ -290,33 +308,36 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
     <header className="op-heading"><div><h1>{editing ? 'Editar produto' : source ? 'Duplicar produto' : 'Novo produto'}</h1>
       <p>Etapa {step + 1} de 5</p></div><Link className="op-button" to={listPath}>Cancelar</Link>
     </header>
-    <progress className="op-progress" max={5} value={step + 1} aria-label="Progresso do cadastro" />
     <ol className="op-stepper" aria-label="Etapas do cadastro">{steps.map((name, index) => <li key={name}>
-      <Button aria-current={index === step ? 'step' : undefined} disabled={index > furthest || index === step || form.busy}
-        onClick={() => goToCompleted(index)}>{name}</Button>
+      <Button className={'op-step-button op-step-' + (index === step ? 'current' : validatedSteps.includes(index) ? 'complete' : 'pending')}
+        aria-label={'Etapa ' + (index + 1) + ': ' + name + (index === step ? ', atual' : validatedSteps.includes(index) ? ', concluída' : ', pendente')}
+        aria-current={index === step ? 'step' : undefined} disabled={index > furthest || index === step || form.busy}
+        onClick={() => goToCompleted(index)}><span className="op-step-segment" aria-hidden="true" />
+        <span className="op-step-label">{index + 1}. {name}</span>
+      </Button>
     </li>)}</ol>
     <div className="op-wizard">
       <div className="op-panel op-stack">
         <h2 tabIndex={-1} ref={heading}>{steps[step]}</h2>
         <Status error={form.error} message={message || undefined} />
         {form.error && step === 4 && Object.keys(form.fields).length > 0 && <p role="alert">Confira a identificação, a composição e a regra antes de tentar novamente.</p>}
-        <form className="op-form" onSubmit={save}>
+        <form id="product-editor-form" className="op-form op-product-form" noValidate onSubmit={save}>
           {step === 0 && <>
             <h3>Qual produto você quer cadastrar?</h3><p>Escolha um nome que facilite encontrar o produto depois.</p>
             <TextInput label="Nome do produto" value={draft.name} required maxLength={180} placeholder="Ex.: Camiseta tradicional M"
-              onChange={name => setDraft({ ...draft, name })} error={errors.name} />
-            <SkuInput label="Código ou SKU (opcional)" value={draft.sku} onChange={sku => setDraft({ ...draft, sku })}
+              onChange={name => { invalidateFrom(0); setDraft(previous => ({ ...previous, name })) }} error={errors.name} />
+            <SkuInput label="Código ou SKU (opcional)" value={draft.sku} onChange={sku => { invalidateFrom(0); setDraft(previous => ({ ...previous, sku })) }}
               help="Se você não utiliza códigos para seus produtos, deixe em branco." error={errors.sku} />
             {(editing || source?.description) && <TextArea label="Descrição (opcional)" value={draft.description}
-              onChange={description => setDraft({ ...draft, description })} />}
+              onChange={description => { invalidateFrom(0); setDraft(previous => ({ ...previous, description })) }} />}
           </>}
           {step === 1 && <>
             <h3>O que você utiliza neste produto?</h3><p>Inclua tudo que é consumido para preparar uma unidade para venda.</p>
             <Status loading={units.loading} loadingMessage="Carregando unidades..." error={units.error} retry={units.reload} />
             {draft.materials.map((row, index) => <section className="op-composition-row" key={row.item.id}>
-              <div className="op-list-heading"><h3>{row.item.name}</h3><Button tone="danger" onClick={() => setDraft(previous => ({
+              <div className="op-list-heading"><h3>{row.item.name}</h3><Button tone="danger" onClick={() => { invalidateFrom(1); setDraft(previous => ({
                 ...previous, materials: previous.materials.filter(entry => entry.item.id !== row.item.id),
-              }))} aria-label={'Remover ' + row.item.name}>Remover</Button></div>
+              })) }} aria-label={'Remover ' + row.item.name}>Remover</Button></div>
               {row.item.archived_at && <p className="op-warning">Este material está desativado.</p>}
               {errors['materials.' + index + '.material_id'] && <p className="op-error">{errors['materials.' + index + '.material_id']}</p>}
               <div className="op-grid"><QuantityInput label="Quantidade utilizada" value={row.quantity} required disabled={Boolean(editing && row.item.archived_at)}
@@ -325,32 +346,42 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
                   : <UnitField label="Unidade de consumo" units={units.data ?? []} value={row.unit_code} baseCode={row.item.purchase_unit_code}
                     onChange={unit_code => editMaterial(index, { unit_code, quantity: '' })} error={errors['materials.' + index + '.unit_code']} />}
               </div>
-              <p className="op-muted">Subtotal: {money(materialAmount(row.item.id))}</p>
+              <p className="op-cost-line"><span>Subtotal</span><strong>{money(materialAmount(row.item.id))}</strong></p>
             </section>)}
             <p className="op-muted">Você pode usar uma unidade diferente da compra. O custo será convertido automaticamente.</p>
             <p className="op-muted">Inclua como material a embalagem que vai com o produto.</p>
-            <div className="op-actions"><Button onClick={() => setPicker('material')}>Adicionar material</Button>
-              <Button onClick={() => setDrawer('material')} disabled={!units.data?.length}>Cadastrar material</Button></div>
+            <div className="op-picker-heading">
+              <Button className="op-picker-toggle" aria-expanded={picker === 'material'} aria-controls="material-picker"
+                onClick={() => setPicker(previous => previous === 'material' ? undefined : 'material')}>
+                {picker === 'material' ? 'Ocultar materiais' : 'Adicionar materiais'} <ChevronDown size={16} aria-hidden="true" />
+              </Button>
+              <Button onClick={() => setDrawer('material')} disabled={!units.data?.length}>Cadastrar material</Button>
+            </div>
           </>}
           {step === 2 && <>
             <h3>Existe algum custo de produção?</h3><p>Inclua trabalhos pagos para preparar o produto, como estamparia, corte ou costura.</p>
             {draft.stages.map((row, index) => <section className="op-composition-row" key={row.item.id}>
-              <div className="op-list-heading"><h3>{row.item.name}</h3><Button tone="danger" onClick={() => setDraft(previous => ({
+              <div className="op-list-heading"><h3>{row.item.name}</h3><Button tone="danger" onClick={() => { invalidateFrom(2); setDraft(previous => ({
                 ...previous, stages: previous.stages.filter(entry => entry.item.id !== row.item.id),
-              }))} aria-label={'Remover ' + row.item.name}>Remover</Button></div>
+              })) }} aria-label={'Remover ' + row.item.name}>Remover</Button></div>
               {errors['production_stages.' + index + '.production_stage_id'] && <p className="op-error">{errors['production_stages.' + index + '.production_stage_id']}</p>}
               <div className="op-grid"><QuantityInput label="Quantidade utilizada" value={row.quantity} required
-                onChange={quantity => setDraft(previous => ({ ...previous, stages: previous.stages.map((entry, rowIndex) => rowIndex === index ? { ...entry, quantity } : entry) }))}
-                error={errors['production_stages.' + index + '.quantity']} /><p>Subtotal: {money(stageAmount(row.item.id))}</p></div>
+                onChange={quantity => { invalidateFrom(2); setDraft(previous => ({ ...previous, stages: previous.stages.map((entry, rowIndex) => rowIndex === index ? { ...entry, quantity } : entry) })) }}
+                error={errors['production_stages.' + index + '.quantity']} /><p className="op-cost-line"><span>Subtotal</span><strong>{money(stageAmount(row.item.id))}</strong></p></div>
             </section>)}
-            <div className="op-actions"><Button onClick={() => setPicker('stage')}>Adicionar etapa</Button>
+            <div className="op-picker-heading">
+              <Button className="op-picker-toggle" aria-expanded={picker === 'stage'} aria-controls="stage-picker"
+                onClick={() => setPicker(previous => previous === 'stage' ? undefined : 'stage')}>
+                {picker === 'stage' ? 'Ocultar etapas de produção' : 'Adicionar etapas de produção'} <ChevronDown size={16} aria-hidden="true" />
+              </Button>
               <Button onClick={() => setDrawer('stage')}>Cadastrar etapa de produção</Button>
-              {!draft.stages.length && <Button onClick={advance}>Não tenho custos de produção</Button>}</div>
+            </div>
+            {!draft.stages.length && <Button onClick={advance}>Não tenho custos de produção</Button>}
           </>}
           {step === 3 && <>
             <h3>Quanto você quer ganhar?</h3><p>Defina o ganho desejado considerando os custos e as taxas informados.</p>
             {draft.rule ? <section className="op-composition-row">
-              <div className="op-list-heading"><h3>{draft.rule.name}</h3><Button onClick={() => setDraft({ ...draft, rule: null })}>Remover regra</Button></div>
+              <div className="op-list-heading"><h3>{draft.rule.name}</h3><Button onClick={() => { invalidateFrom(3); setDraft(previous => ({ ...previous, rule: null })) }}>Remover regra</Button></div>
               {draft.rule.archived_at && <p className="op-warning">Esta regra foi desativada.</p>}
               <p>{selectedStrategy?.description ?? 'Selecione uma regra para calcular o preço de referência.'}</p>
               {draft.rule && <dl className="op-metrics">{configurationRows(draft.rule).map(({ label, value, kind }) =>
@@ -361,7 +392,7 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
             {errors.pricing_rule_id && <p className="op-error">{errors.pricing_rule_id}</p>}
             <div className="op-actions"><Button onClick={() => setPicker('rule')}>Selecionar regra de preço</Button>
               <Button onClick={() => setDrawer('rule')}>Cadastrar regra</Button></div>
-            <PercentageInput label="Desconto planejado" value={discount} onChange={setDiscount} required error={errors.discount}
+            <PercentageInput label="Desconto planejado" value={discount} onChange={value => { invalidateFrom(3); setDiscount(value) }} required error={errors.discount}
               help="Usado para simular a promoção. O preço de referência é calculado pela regra de preço." />
           </>}
           {step === 4 && <>
@@ -370,43 +401,46 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
               <div><dt>Regra de preço</dt><dd>{draft.rule?.name ?? 'Sem regra'}</dd></div></dl>
             <h3>Materiais utilizados</h3>
             {draft.materials.length ? <ul className="op-review-list">{draft.materials.map(row => <li key={row.item.id}>
-              <strong>{row.item.name}</strong><span>{decimal(row.quantity)} {row.unit_code} · {money(materialAmount(row.item.id))}</span>
+              <strong>{row.item.name}</strong><span className="op-review-detail"><span>{decimal(row.quantity)} {row.unit_code}</span>
+                <strong className="op-money-value">{money(materialAmount(row.item.id))}</strong></span>
             </li>)}</ul> : <p>Nenhum material.</p>}
             <h3>Custos de produção</h3>
             {draft.stages.length ? <ul className="op-review-list">{draft.stages.map(row => <li key={row.item.id}>
-              <strong>{row.item.name}</strong><span>{decimal(row.quantity)} · {money(stageAmount(row.item.id))}</span>
+              <strong>{row.item.name}</strong><span className="op-review-detail"><span>{decimal(row.quantity)}</span>
+                <strong className="op-money-value">{money(stageAmount(row.item.id))}</strong></span>
             </li>)}</ul> : <p>Nenhuma etapa de produção.</p>}
           </>}
-          <div className="op-actions op-actions-end">
-            {step > 0 && <Button onClick={() => changeStep(step - 1)} disabled={form.busy}>Voltar</Button>}
-            <Button type="submit" tone="primary" disabled={form.busy}>
-              {form.busy ? 'Salvando...' : step < 4 ? 'Continuar' : editing ? 'Salvar alterações' : 'Salvar produto'}
-            </Button>
-          </div>
         </form>
-        {picker === 'material' && <Picker<OperationalMaterial> path="/operational/materials" label="Escolher material"
-          selected={draft.materials.map(row => row.item.id)} onPick={row => addMaterial(row)} describe={row => row.purchase_unit_code}
-          onCancel={() => setPicker(undefined)} />}
-        {picker === 'stage' && <Picker<OperationalStage> path="/operational/production-stages" label="Escolher etapa de produção"
-          selected={draft.stages.map(row => row.item.id)} onPick={row => addStage(row)} describe={row => money(row.cost_per_unit)}
-          onCancel={() => setPicker(undefined)} />}
+        <div id="material-picker" hidden={picker !== 'material'}>
+          {picker === 'material' && <Picker<OperationalMaterial> path="/operational/materials" label="Materiais disponíveis"
+            selected={draft.materials.map(row => row.item.id)} onPick={row => addMaterial(row)} describe={row => row.purchase_unit_code} />}
+        </div>
+        <div id="stage-picker" hidden={picker !== 'stage'}>
+          {picker === 'stage' && <Picker<OperationalStage> path="/operational/production-stages" label="Etapas de produção disponíveis"
+            selected={draft.stages.map(row => row.item.id)} onPick={row => addStage(row)} describe={row => money(row.cost_per_unit)} />}
+        </div>
+        <div className="op-actions op-actions-end">
+          <Button form="product-editor-form" type="submit" tone="primary" disabled={form.busy}>
+            {form.busy ? 'Salvando...' : step < 4 ? 'Continuar' : editing ? 'Salvar alterações' : 'Salvar produto'}
+          </Button>
+        </div>
         {picker === 'rule' && <Picker<Rule> path="/pricing-rules" label="Escolher regra de preço"
           onPick={chooseRule} onCancel={() => setPicker(undefined)}
           describe={row => row.is_default ? 'Regra padrão' : strategyName(row.strategy_key)} />}
       </div>
       <aside className="op-panel op-stack op-wizard-summary" aria-label="Resumo de custos">
-        <h2>Custo do produto</h2><strong className="op-total">{money(displayed?.total_cost)}</strong>
+        <div className="op-cost-summary"><h2>Custo do produto</h2><strong className="op-total">{money(displayed?.total_cost)}</strong></div>
         {displayed && !preview && <p className="op-muted">Último cálculo concluído.</p>}
         {step >= 3 && <><dl className="op-metrics"><div><dt>Preço de referência</dt><dd>{money(displayed?.reference_price)}</dd></div>
           <div><dt>Preço com desconto</dt><dd>{money(displayed?.effective_price)}</dd></div>
           <div><dt>Ganho estimado por unidade</dt><dd>{money(displayed?.estimated_gain)}</dd></div></dl>
           {preview?.estimated_gain?.startsWith('-') && <p className="op-error">Com esse preço, você terá prejuízo por unidade vendida, considerando os custos e taxas informados.</p>}
-          {preview?.reference_price != null && preview.estimated_gain == null && <p className="op-warning">Configure as taxas da sua loja para calcular o ganho estimado por venda.</p>}
         </>}
         <Status loading={query.loading} loadingMessage="Calculando preços..." error={query.error} retry={query.reload} />
         {economy && step > 0 && previewBody && <><Button onClick={() => setManualPreview(previewBody)}>Calcular</Button>
           {pending && manualPreview && <p className="op-warning">Você alterou alguns valores. Calcule novamente para atualizar o resultado.</p>}</>}
-        {step >= 3 && preview?.reason && <p className="op-notice" role="status">{preview.reason}</p>}
+        {step >= 3 && preview?.reason && <p className="op-notice" role="status">{preview.reason === 'Perfil de taxas do TikTok Shop não configurado.'
+          ? 'Configure as taxas da sua loja para calcular o preço deste produto.' : preview.reason}</p>}
       </aside>
     </div>
     {drawer === 'material' && units.data && <MaterialDrawer units={units.data} adding onSaved={row => addMaterial(row, true)} onClose={() => setDrawer(undefined)} />}
