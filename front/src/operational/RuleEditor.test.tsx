@@ -103,7 +103,8 @@ it('apresenta nomes, explicações, exemplos e arredondamento sem termos técnic
   expect(screen.queryByText(/markup/i)).not.toBeInTheDocument()
 
   await person.selectOptions(screen.getByLabelText('Arredondamento do preço anunciado'), 'ending_90')
-  expect(screen.getByText('O preço anunciado é ajustado para terminar em ,90.')).toBeVisible()
+  expect(screen.getByLabelText('Arredondamento do preço anunciado')).toHaveDisplayValue('Terminação mínima ,90')
+  expect(screen.getByText(/não ficar abaixo do mínimo calculado/i)).toBeVisible()
 })
 
 it('configura a meta persistente de ganho fixo por unidade, inclusive zero', async () => {

@@ -66,7 +66,8 @@ export function Picker<T extends Pickable>({ path, label, selected = [], onPick,
       <SearchInput label="Buscar pelo nome" value={list.input} onChange={list.setInput} />
       <Button type="submit">Buscar</Button>
     </form>
-    <Status loading={list.loading} error={list.error} retry={list.reload} message={list.loading ? 'Carregando opções...' : undefined} />
+    <Status loading={Boolean(list.loading && !list.stale)} error={list.error} retry={list.reload} stale={list.stale}
+      staleMessage="As opções anteriores permanecem visíveis enquanto a lista é atualizada." message={list.loading ? 'Carregando opções...' : undefined} />
     {list.data && <><ul className="op-pick-list">{list.data.items.map(row => <li key={row.id}>
       <Button disabled={selected.includes(row.id)} onClick={() => onPick(row)}><span className="op-pick-name">{row.name}</span>
         {describe && <small>{describe(row)}</small>}</Button>

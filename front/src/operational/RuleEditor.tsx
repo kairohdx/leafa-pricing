@@ -63,7 +63,7 @@ export function RuleFields({ value, onChange, errors = {} }: { value: RuleDraft;
         if (isRoundingPolicy(rounding)) onChange(updateConfigurationRounding(value, rounding))
       }}>
       <option value="none">Sem terminação comercial</option><option value="integer">Valor inteiro</option>
-      <option value="ending_90">Terminar em ,90</option><option value="ending_99">Terminar em ,99</option>
+      <option value="ending_90">Terminação mínima ,90</option><option value="ending_99">Terminação mínima ,99</option>
     </SelectInput>
     <p className="op-muted">{roundingDescription(value)}</p>
   </div>

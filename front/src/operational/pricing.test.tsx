@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -30,9 +30,9 @@ function previewSettlement(discount: string, gain: string) {
   }
 }
 
-function groupPreview(totalCost: string) {
+function groupPreview(totalCost: string, rowDiscount = '25') {
   const conditional = { ...previewSettlement('25', '3'), name: 'Com Live' }
-  const normal = { ...previewSettlement('25', '5'), conditional_scenarios: [conditional] }
+  const normal = { ...previewSettlement(rowDiscount, '5'), conditional_scenarios: [conditional] }
   return json({
     marketplace_profile_id: 'fee',
     items: [{
@@ -184,7 +184,8 @@ it('sends a typed temporary markup-with-fees override to the catalog simulation'
   })
 
   fireEvent.change(screen.getByLabelText('Desconto da promoção'), { target: { value: 'inválido' } })
-  expect(screen.queryByRole('region', { name: 'Resultado da simulação' })).not.toBeInTheDocument()
+  expect(screen.getByRole('region', { name: 'Resultado da simulação' })).toHaveAttribute('aria-busy', 'false')
+  expect(screen.getByRole('status')).toHaveTextContent(/incompletos/i)
   expect(screen.queryByText('Calculando preços...')).not.toBeInTheDocument()
 })
 
@@ -220,6 +221,89 @@ it('sends a temporary fixed-gain goal without requiring a separate simulation ta
       },
     }))
   })
+})
+
+it('keeps the custom simulation layout while a product selected by URL is loading', async () => {
+  const product = { id: 'pending', name: 'Produto carregado', sku: 'P-01', pricing_rule_id: null }
+  let finish!: (response: Response) => void
+  fetchMock.mockImplementation(async (path) => {
+    if (String(path).includes('/products/')) return new Promise<Response>(resolve => { finish = resolve })
+    if (String(path).endsWith('/catalog-simulation/preview')) return json({ marketplace_profile_id: null, items: [] })
+    return fallback(path)
+  })
+
+  mount(false, '/?produto=pending')
+  const result = await screen.findByRole('region', { name: 'Resultado da simulação' })
+  expect(screen.getByRole('heading', { name: 'Parâmetros da simulação' })).toBeInTheDocument()
+  expect(within(result).getByText('Preço mínimo para anunciar')).toBeInTheDocument()
+  expect(screen.queryByLabelText('Buscar produto ou SKU')).not.toBeInTheDocument()
+  expect(screen.getAllByText('—').length).toBeGreaterThan(0)
+  await waitFor(() => expect(finish).toBeTypeOf('function'))
+
+  await act(async () => finish(json(product)))
+  expect(await screen.findByRole('heading', { name: 'Produto carregado' })).toBeInTheDocument()
+  expect(screen.getByRole('region', { name: 'Resultado da simulação' })).toBeInTheDocument()
+})
+
+it('keeps personalized results mounted and marks them stale while recalculating or editing invalid values', async () => {
+  const product = { id: 'product', name: 'Camiseta', sku: 'CAM-01', pricing_rule_id: null }
+  const pending: Array<(response: Response) => void> = []
+  let previews = 0
+  const response = (gain: string) => json({
+    marketplace_profile_id: 'fee',
+    items: [{
+      reason: null, costs: { total_cost: '10.00' }, reference_price: '20.00', announced_price_used: '20.00',
+      pricing_rule_id: null,
+      scenarios: [{ discount_percent: '25', effective_price: '15.00', commission: '0.00', fixed_fee: '0.00',
+        mandatory_percent_fee: '0.00', mandatory_fixed_fee: '0.00', total_fees: '0.00', estimated_gain: gain,
+        estimated_receipt: '15.00', gain_after_all_conditional_expenses: gain, conditional_expenses: [],
+        conditional_scenarios: [], meets_target: null }],
+      recommendation: { announced_price: '20.00', target_gain: '0.00' }, discount_limits: null,
+    }],
+  })
+  fetchMock.mockImplementation(async (path, options) => {
+    const url = String(path)
+    if (url.endsWith('/marketplace-fee-profiles')) return json([profile])
+    if (url.includes('/products?')) return json({ items: [product], total: 1, page: 1, page_size: 10, total_pages: 1, has_next: false, has_previous: false })
+    if (url.endsWith('/products/product')) return json(product)
+    if (url.endsWith('/catalog-simulation/preview')) {
+      const body = JSON.parse(String(options?.body))
+      previews += 1
+      if (previews === 1) return response('3.00')
+      expect(body.discounts).toEqual(['30'])
+      return new Promise<Response>(resolve => pending.push(resolve))
+    }
+    return fallback(path)
+  })
+
+  const person = userEvent.setup()
+  mount(false, '/?aba=personalizada')
+  await person.click(await screen.findByRole('button', { name: /Camiseta.*CAM-01/ }))
+  const panel = await screen.findByRole('region', { name: 'Resultado da simulação' })
+  await waitFor(() => expect(within(panel).getByText('R$ 3,00')).toBeVisible())
+  const discount = screen.getByLabelText('Desconto da promoção')
+  await person.clear(discount)
+  await person.type(discount, '30')
+  await waitFor(() => expect(pending).toHaveLength(1), { timeout: 1500 })
+  expect(screen.getByRole('region', { name: 'Resultado da simulação' })).toBe(panel)
+  expect(panel).toHaveAttribute('aria-busy', 'true')
+  expect(within(panel).getByRole('status')).toHaveTextContent(/atualizando resultado/i)
+  expect(within(panel).getByRole('status').querySelector('svg')).toBeInTheDocument()
+  expect(within(panel).getByText('R$ 3,00')).toBeVisible()
+  expect(discount).toHaveFocus()
+
+  await act(async () => pending[0](response('4.00')))
+  await waitFor(() => expect(panel).toHaveAttribute('aria-busy', 'false'))
+  expect(within(panel).getByText('R$ 4,00')).toBeVisible()
+  expect(within(panel).getByRole('status')).toHaveTextContent('Resultado atualizado.')
+  expect(within(panel).queryByText(/resultado anterior/i)).not.toBeInTheDocument()
+
+  await person.clear(discount)
+  expect(screen.getByRole('region', { name: 'Resultado da simulação' })).toBe(panel)
+  expect(panel).toHaveAttribute('aria-busy', 'false')
+  expect(within(panel).getByRole('status')).toHaveTextContent(/incompletos/i)
+  expect(within(panel).getByText('R$ 4,00')).toBeVisible()
+  expect(discount).toHaveFocus()
 })
 
 it('hides product expansion for single-product groups', async () => {
@@ -273,6 +357,21 @@ it('truncates discount limits and displays up to six backend-provided cost decim
   expect(screen.getByText('Recebimento após comissão e taxas obrigatórias')).toBeVisible()
   expect(screen.getByText('O recebimento após comissão e taxas obrigatórias não desconta o custo do produto nem as despesas adicionais.')).toBeVisible()
   expect(screen.queryByText(/16,212805309734/)).not.toBeInTheDocument()
+})
+
+it('rounds displayed scenario percentages to two decimals and keeps maximum discounts conservative', async () => {
+  fetchMock.mockImplementation(async (path) => {
+    const url = String(path)
+    if (url.endsWith('/operational/pricing/groups')) return groupPage('25')
+    if (url.endsWith('/groups/group/preview')) return groupPreview('16.21', '25.126')
+    return fallback(path)
+  })
+  mount(false)
+  await userEvent.click(await screen.findByRole('button', { name: 'Camiseta' }))
+  expect(await screen.findByText('25,13%')).toBeVisible()
+  expect(screen.queryByText('25,126%')).not.toBeInTheDocument()
+  expect(screen.getByText('34,12%')).toBeVisible()
+  expect(screen.queryByText('34,13%')).not.toBeInTheDocument()
 })
 
 it('reports when the backend contract returns only cents instead of extended cost precision', async () => {

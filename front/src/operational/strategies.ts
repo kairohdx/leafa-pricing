@@ -68,9 +68,9 @@ export function strategyFieldLabel(strategy: StrategyKey, key: string, fallback:
 
 export function roundingDescription(configuration: RuleConfiguration) {
   switch (configuration.parameters.rounding) {
-    case 'none': return 'O preço calculado não recebe terminação comercial.'
-    case 'integer': return 'O preço anunciado é ajustado para o próximo valor inteiro.'
-    case 'ending_90': return 'O preço anunciado é ajustado para terminar em ,90.'
-    case 'ending_99': return 'O preço anunciado é ajustado para terminar em ,99.'
+    case 'none': return 'Sem terminação comercial. O preço mantém o mínimo calculado.'
+    case 'integer': return 'Arredonda para cima até um valor inteiro, sem ficar abaixo do mínimo calculado.'
+    case 'ending_90': return 'Usa a terminação mínima ,90. Pode manter centavos acima de ,90 para não ficar abaixo do mínimo calculado.'
+    case 'ending_99': return 'Eleva para ,99 quando necessário, sem ficar abaixo do mínimo calculado.'
   }
 }

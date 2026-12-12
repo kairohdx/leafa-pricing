@@ -164,8 +164,11 @@ function FeesForm({ initial, onSaved }: { initial?: FeeProfile; onSaved: (profil
 function FeesSettings() {
   const result = useQuery<FeeProfile[]>('/marketplace-fee-profiles')
   const [saved, setSaved] = useState<FeeProfile>()
-  return <><Status loading={result.loading} error={result.error} retry={result.reload} loadingMessage="Carregando taxas..." />
-    {result.data && <FeesForm initial={saved || result.data[0]} onSaved={setSaved} />}</>
+  return <div aria-busy={Boolean(result.loading || result.stale)}>
+    <Status loading={Boolean(result.loading && !result.stale)} error={result.error} retry={result.reload} stale={result.stale}
+      staleMessage="A configuração anterior permanece visível enquanto as taxas são atualizadas." loadingMessage="Carregando taxas..." />
+    {result.data && <FeesForm initial={saved || result.data[0]} onSaved={setSaved} />}
+  </div>
 }
 
 function RulesSettings() {
@@ -177,7 +180,8 @@ function RulesSettings() {
   const admin = identity?.user.role === 'admin'
   return <section className="op-panel">
     <div className="op-panel-heading"><h2>Regras de preço</h2>{admin && <Button tone="primary" onClick={() => setEditing('new')}>Nova regra de preço</Button>}</div>
-    <Status loading={result.loading} error={result.error} retry={result.reload} loadingMessage="Carregando regras..." />
+    <Status loading={Boolean(result.loading && !result.stale)} error={result.error} retry={result.reload} stale={result.stale}
+      staleMessage="A lista anterior permanece visível enquanto as regras são atualizadas." loadingMessage="Carregando regras..." />
     {result.data && <>
       {!result.data.items.length && <p className="op-muted">Cadastre uma regra para calcular os preços de referência dos produtos.</p>}
       <ul className="op-settings-list">{result.data.items.map(rule => <li key={rule.id}>
