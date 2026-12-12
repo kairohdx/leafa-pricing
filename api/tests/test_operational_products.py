@@ -29,6 +29,7 @@ def test_previews_use_exact_conversion_and_do_not_write_products(catalog):
     init = client.post("/operational/products/preview", headers=admin, json=data | {"discount": "25"})
     assert init.status_code == 200, init.text
     assert init.json() == {
+        "material_cost": "8.75", "production_cost": "4.00",
         "total_cost": "12.75", "reference_price": "17.75", "effective_price": "13.31",
         "estimated_gain": None,
         "reason": "Configure as taxas da sua loja para calcular o ganho estimado por venda.",
@@ -40,7 +41,9 @@ def test_previews_use_exact_conversion_and_do_not_write_products(catalog):
     simulated = client.post("/operational/products/preview", headers=admin, json=data | {"discount": "25"})
     assert simulated.json()["estimated_gain"] == "-4.77"
     no_composition = data | {"materials": [], "production_stages": []}
-    assert client.post("/operational/products/preview", headers=admin, json=no_composition).json()["total_cost"] is None
+    empty = client.post("/operational/products/preview", headers=admin, json=no_composition).json()
+    assert empty["material_cost"] == empty["production_cost"] == "0.00"
+    assert empty["total_cost"] is None
     no_rule = data | {"pricing_rule_id": None}
     assert client.post("/operational/products/preview", headers=admin, json=no_rule).json()["reference_price"] is None
     with Session(client.app.state.engine) as db:
@@ -66,6 +69,60 @@ def test_reference_uses_unrounded_cost_in_preview_and_list(catalog):
     assert created.status_code == 201
     listed = client.get("/operational/products", headers=admin).json()["items"][0]
     assert listed["reference_price"] == preview["reference_price"]
+
+
+def test_preview_subtotals_match_catalog_and_do_not_sum_rounded_rows(catalog):
+    client, admin, _ = catalog
+    materials = [
+        material(client, admin, sku="RES-1", purchase_quantity="200", purchase_cost="1.00").json(),
+        material(client, admin, sku="RES-2", purchase_quantity="200", purchase_cost="1.00").json(),
+    ]
+    stages = [
+        client.post("/production-stages", headers=admin, json={
+            "name": f"Etapa {index}", "cost_per_unit": "1.00",
+        }).json()
+        for index in range(2)
+    ]
+    rule = client.post("/pricing-rules", headers=admin, json={
+        "name": "Acréscimo zero", "strategy_key": "fixed_addition", "parameters": {"addition": "0"},
+    }).json()
+    request = {
+        "name": "Composição fracionária", "sku": "FRAC-1", "pricing_rule_id": rule["id"],
+        "materials": [
+            {"material_id": item["id"], "quantity": "1", "unit_code": "kg"}
+            for item in materials
+        ],
+        "production_stages": [
+            {"production_stage_id": stage["id"], "quantity": "0.005"}
+            for stage in stages
+        ],
+    }
+    preview = client.post("/operational/products/preview", headers=admin, json=request)
+    assert preview.status_code == 200, preview.text
+    preview_costs = preview.json()
+    assert [row["cost"] for row in preview_costs["materials"]] == ["0.01", "0.01"]
+    assert [row["cost"] for row in preview_costs["production_stages"]] == ["0.01", "0.01"]
+    assert preview_costs["material_cost"] == "0.01"
+    assert preview_costs["production_cost"] == "0.01"
+    assert preview_costs["total_cost"] == "0.02"
+
+    created = client.post("/operational/products", headers=admin, json=request)
+    assert created.status_code == 201, created.text
+    edit_preview = client.post("/operational/products/preview", headers=admin, json=request | {
+        "product_id": created.json()["id"],
+    })
+    assert edit_preview.status_code == 200, edit_preview.text
+    assert edit_preview.json()["material_cost"] == preview_costs["material_cost"]
+    assert edit_preview.json()["production_cost"] == preview_costs["production_cost"]
+    assert edit_preview.json()["total_cost"] == preview_costs["total_cost"]
+    catalog_result = client.post("/catalog-simulation/preview", headers=admin, json={
+        "products": [{"product_id": created.json()["id"]}], "discounts": ["0"],
+    })
+    assert catalog_result.status_code == 200, catalog_result.text
+    catalog_costs = catalog_result.json()["items"][0]["costs"]
+    assert catalog_costs["material_cost"] == preview_costs["material_cost"]
+    assert catalog_costs["production_cost"] == preview_costs["production_cost"]
+    assert catalog_costs["total_cost"] == preview_costs["total_cost"]
 
 
 def test_product_write_is_atomic_and_keep_link_identity(catalog):
@@ -162,3 +219,38 @@ def test_operator_read_and_preview_permissions_and_archived_dependencies(catalog
     assert client.post("/operational/products", headers=operator, json=data).status_code == 403
     assert client.put(target, headers=operator, json=data).status_code == 403
     assert client.delete(target, headers=operator).status_code == 403
+
+
+def test_fixed_gain_operational_preview_recalculates_with_cost_rule_and_fee_changes(catalog):
+    client, admin, _ = catalog
+    data = composition(client, admin)
+    profile = client.post("/marketplace-fee-profiles", headers=admin, json=profile_body()).json()
+    rule = client.post("/pricing-rules", headers=admin, json={
+        "name": "Ganho fixo", "strategy_key": "fixed_gain", "parameters": {"gain": "2.00"},
+    }).json()
+    request = data | {"pricing_rule_id": rule["id"], "discount": "0"}
+
+    initial = client.post("/operational/products/preview", headers=admin, json=request)
+    assert initial.status_code == 200, initial.text
+    assert initial.json()["total_cost"] == "12.75"
+    assert initial.json()["reference_price"] == "20.83"
+
+    material_id = data["materials"][0]["material_id"]
+    client.patch(f"/materials/{material_id}", headers=admin, json={"purchase_cost": "80.00"})
+    changed_cost = client.post("/operational/products/preview", headers=admin, json=request).json()
+    assert changed_cost["total_cost"] == "14.00"
+    assert changed_cost["reference_price"] == "22.22"
+
+    client.patch(f"/pricing-rules/{rule['id']}", headers=admin, json={
+        "expected_version": 1, "parameters": {"gain": "3.00"},
+    })
+    changed_rule = client.post("/operational/products/preview", headers=admin, json=request).json()
+    assert changed_rule["reference_price"] == "23.33"
+
+    updated_profile = client.patch(f"/marketplace-fee-profiles/{profile['id']}", headers=admin, json={
+        "bands": [{"minimum_price": "0", "maximum_price": "50", "commission_percent": "12", "fixed_fee": "4"},
+                  {"minimum_price": "50", "maximum_price": None, "commission_percent": "6", "fixed_fee": "6"}],
+    })
+    assert updated_profile.status_code == 200, updated_profile.text
+    changed_fees = client.post("/operational/products/preview", headers=admin, json=request).json()
+    assert changed_fees["reference_price"] == "23.86"

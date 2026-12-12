@@ -30,7 +30,7 @@ const product = { id: 'p1', name: 'Peça artesanal', sku: 'PECA', description: n
 const fetchMock = vi.fn<typeof fetch>()
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
 const page = (items: unknown[]) => ({ items, total: items.length, page: 1, page_size: 20, total_pages: 1, has_previous: false, has_next: false })
-const preview = { total_cost: '8.75', reference_price: '10.94', estimated_gain: '0.24', effective_price: '8.21', reason: null,
+const preview = { material_cost: '8.75', production_cost: '0.00', total_cost: '8.75', reference_price: '10.94', estimated_gain: '0.24', effective_price: '8.21', reason: null,
   materials: [{ material_id: material.id, cost: '8.75' }], production_stages: [{ production_stage_id: stage.id, cost: '5.00' }] }
 
 async function baseline(target: RequestInfo | URL, init?: RequestInit) {

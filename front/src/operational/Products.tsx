@@ -116,6 +116,8 @@ type StageRow = { item: OperationalStage; quantity: string }
 type Draft = { name: string; sku: string; description: string; rule: Rule | null; materials: MaterialRow[]; stages: StageRow[] }
 
 type ProductPreview = {
+  material_cost: string
+  production_cost: string
   total_cost: string | null
   reference_price: string | null
   estimated_gain: string | null

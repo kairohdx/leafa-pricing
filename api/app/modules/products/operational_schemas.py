@@ -30,6 +30,8 @@ class ProductionCostRow(Schema):
 
 
 class OperationalProductCosts(Schema):
+    material_cost: str
+    production_cost: str
     total_cost: str | None
     reference_price: str | None
     effective_price: str | None

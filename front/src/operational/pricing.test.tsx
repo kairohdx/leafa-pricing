@@ -188,6 +188,40 @@ it('sends a typed temporary markup-with-fees override to the catalog simulation'
   expect(screen.queryByText('Calculando preços...')).not.toBeInTheDocument()
 })
 
+it('sends a temporary fixed-gain goal without requiring a separate simulation target', async () => {
+  const product = { id: 'product', name: 'Camiseta', sku: null, pricing_rule_id: null }
+  fetchMock.mockImplementation(async (path) => {
+    const url = String(path)
+    if (url.endsWith('/marketplace-fee-profiles')) return json([profile])
+    if (url.includes('/products?')) return json({ items: [product], total: 1, page: 1, page_size: 10, total_pages: 1, has_next: false, has_previous: false })
+    if (url.endsWith('/catalog-simulation/preview')) return json({ marketplace_profile_id: 'fee', items: [] })
+    return fallback(path)
+  })
+
+  const person = userEvent.setup()
+  mount(false, '/?aba=personalizada')
+  await person.click(await screen.findByRole('button', { name: 'Camiseta' }))
+  await person.click(await screen.findByLabelText('Usar uma regra temporária'))
+  await person.selectOptions(screen.getByLabelText('Como calcular o preço'), 'fixed_gain')
+  const gain = await screen.findByLabelText('Quanto deseja ganhar por unidade? (R$)')
+  await person.type(gain, '2.60')
+
+  await waitFor(() => {
+    const request = fetchMock.mock.calls.find(([path, options]) => {
+      if (!String(path).endsWith('/catalog-simulation/preview')) return false
+      return JSON.parse(String(options?.body)).pricing_override?.strategy_key === 'fixed_gain'
+    })
+    expect(request).toBeDefined()
+    expect(JSON.parse(String(request?.[1]?.body))).toEqual(expect.objectContaining({
+      target_gain: null,
+      pricing_override: {
+        strategy_key: 'fixed_gain',
+        parameters: { gain: '2.60', rounding: 'none' },
+      },
+    }))
+  })
+})
+
 it('hides product expansion for single-product groups', async () => {
   fetchMock.mockImplementation(async (path) => {
     const url = String(path)
