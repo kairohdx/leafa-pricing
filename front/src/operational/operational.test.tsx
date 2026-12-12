@@ -99,6 +99,20 @@ describe('inputs operacionais', () => {
     </div>
   }
 
+  function FocusFields() {
+    const [price, setPrice] = useState('0')
+    const [percent, setPercent] = useState('0')
+    const [quantity, setQuantity] = useState('4.5')
+    const [optional, setOptional] = useState('')
+    return <div>
+      <CurrencyInput label="Preço" value={price} onChange={setPrice} required />
+      <PercentageInput label="Percentual" value={percent} onChange={setPercent} required />
+      <QuantityInput label="Quantidade" value={quantity} onChange={setQuantity} required />
+      <CurrencyInput label="Limite opcional" value={optional} onChange={setOptional} />
+      <output data-testid="focus-values">{[price, percent, quantity, optional].join('|')}</output>
+    </div>
+  }
+
   it('aceita colagem brasileira, edição no cursor, zero, seleção e exclusão', async () => {
     const person = userEvent.setup()
     render(<Fields />)
@@ -134,6 +148,46 @@ describe('inputs operacionais', () => {
     expect(discountSteps('0', '60', '30', '25')).toEqual(['0', '25', '30', '60'])
     expect(discountSteps('0', '100', '1', '25')).toBeNull()
     expect(normalizeSimulation({ startDiscount: 'erro' })).toEqual(defaultSimulation)
+  })
+
+  it('limpa zeros ao focar e restaura apenas quando zero é válido', async () => {
+    const person = userEvent.setup()
+    render(<FocusFields />)
+
+    const price = screen.getByLabelText('Preço')
+    await person.click(price)
+    expect(price).toHaveValue('')
+    await person.tab()
+    expect(price).toHaveValue('0,00')
+
+    const percent = screen.getByLabelText('Percentual')
+    expect(percent).toHaveValue('')
+    await person.tab()
+    expect(percent).toHaveValue('0')
+
+    const quantity = screen.getByLabelText('Quantidade')
+    await person.click(quantity)
+    expect(quantity).toHaveValue('4,5')
+    await person.keyboard('{Control>}a{/Control}{Backspace}')
+    await person.tab()
+    expect(quantity).toHaveValue('')
+
+    const optional = screen.getByLabelText('Limite opcional')
+    await person.click(optional)
+    await person.tab()
+    expect(optional).toHaveValue('')
+  })
+
+  it('permite digitar decimais naturalmente e remove zeros à esquerda ao sair', async () => {
+    const person = userEvent.setup()
+    render(<FocusFields />)
+
+    const price = screen.getByLabelText('Preço')
+    await person.click(price)
+    await person.type(price, '04,55')
+    expect(price).toHaveValue('04,55')
+    await person.tab()
+    expect(price).toHaveValue('4,55')
   })
 
   it('copia texto decimal e informa sucesso apenas após escrever', async () => {
@@ -264,6 +318,51 @@ it('só busca ao enviar no modo econômico e usa paginação de dez itens', asyn
   await person.keyboard('{Enter}')
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => /page_size=10&search=Camiseta/.test(String(url)))).toBe(true))
   expect(await screen.findByText('Não encontramos produtos com esse nome ou código.')).toBeInTheDocument()
+})
+
+it('usa ações compactas com rótulos curtos na tabela de produtos', async () => {
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).includes('/operational/products?')) {
+      return json(page([{ ...product, total_cost: '8.75', reference_price: '10.94', can_delete: true }]))
+    }
+    return baseline(target, init)
+  })
+  mount('/operacao/produtos')
+
+  const edit = await screen.findByRole('link', { name: 'Editar' })
+  const simulate = screen.getByRole('link', { name: 'Simular' })
+  expect(edit).toHaveClass('op-table-action')
+  expect(simulate).toHaveClass('op-table-action')
+  expect(screen.queryByRole('link', { name: 'Editar produto' })).not.toBeInTheDocument()
+
+  const trigger = screen.getByRole('button', { name: 'Mais ações para Peça artesanal' })
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  const menuId = trigger.getAttribute('aria-controls')
+  expect(menuId).toBeTruthy()
+  const menu = menuId ? document.getElementById(menuId) : null
+  expect(menu).not.toBeNull()
+  if (!menu) throw new Error('Menu de ações do produto não foi renderizado.')
+  expect(menu).toHaveAttribute('popover', 'auto')
+  expect(within(menu).getByRole('link', { name: 'Duplicar produto', hidden: true })).toBeInTheDocument()
+  expect(within(menu).getByRole('button', { name: 'Desativar produto', hidden: true })).toBeInTheDocument()
+  expect(within(menu).getByRole('button', { name: 'Excluir produto', hidden: true })).toBeInTheDocument()
+})
+
+it('remove a descrição da tabela de etapas, mantendo-a no formulário de edição', async () => {
+  const describedStage = { ...stage, description: 'Corte e acabamento' }
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).includes('/operational/production-stages')) return json(page([describedStage]))
+    return baseline(target, init)
+  })
+  const person = userEvent.setup()
+  mount('/operacao/insumos')
+  await person.click(await screen.findByRole('button', { name: 'Produção' }))
+
+  expect(await screen.findByRole('columnheader', { name: 'Custo por unidade' })).toBeInTheDocument()
+  expect(screen.queryByRole('columnheader', { name: 'Descrição' })).not.toBeInTheDocument()
+  expect(screen.queryByText('Corte e acabamento')).not.toBeInTheDocument()
+  await person.click(screen.getByRole('button', { name: 'Editar Corte' }))
+  expect(screen.getByLabelText('Descrição (opcional)')).toHaveValue('Corte e acabamento')
 })
 
 it('exige confirmação antes de alterar o custo compartilhado', async () => {

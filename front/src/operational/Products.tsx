@@ -1,6 +1,6 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ChevronDown, Plus } from 'lucide-react'
+import { Calculator, Ellipsis, Pencil, Plus } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { useFormAction } from '../api/hooks'
 import type { Product } from '../pages/catalog/types'
@@ -59,17 +59,9 @@ export function ProductList() {
           <th scope="row">{row.name}{row.sku && <small className="op-row-subtitle">{row.sku}</small>}</th>
           <td>{row.archived_at ? 'Desativado' : 'Ativo'}</td><td className="op-amount">{money(row.total_cost)}</td>
           <td className="op-amount">{money(row.reference_price)}</td><td><div className="op-actions op-product-actions">
-            {admin && !row.archived_at && <Link className="op-button" to={listPath + '/' + row.id}>Editar produto</Link>}
-            {!row.archived_at && <Link className="op-button" to={'/operacao/precificacao?produto=' + row.id}>Simular preço</Link>}
-            {admin && <details className="op-row-menu"><summary>Mais ações <ChevronDown size={15} aria-hidden="true" /></summary>
-              <div>
-                <Link className="op-button" to={listPath + '/novo?duplicar=' + row.id}>Duplicar produto</Link>
-                <Button onClick={() => setAction({ row, kind: row.archived_at ? 'restore' : 'archive' })}>
-                  {row.archived_at ? 'Reativar produto' : 'Desativar produto'}
-                </Button>
-                {row.can_delete && <Button tone="danger" onClick={() => setAction({ row, kind: 'delete' })}>Excluir produto</Button>}
-              </div>
-            </details>}
+            {admin && !row.archived_at && <Link className="op-button op-table-action" to={listPath + '/' + row.id}><Pencil size={14} aria-hidden="true" />Editar</Link>}
+            {!row.archived_at && <Link className="op-button op-table-action" to={'/operacao/precificacao?produto=' + row.id}><Calculator size={14} aria-hidden="true" />Simular</Link>}
+            {admin && <ProductRowActions row={row} onAction={kind => setAction({ row, kind })} />}
           </div></td>
         </tr>)}</tbody>
       </table></div> : <p className="op-panel">{list.search ? 'Não encontramos produtos com esse nome ou código.'
@@ -87,6 +79,34 @@ export function ProductList() {
         </Button>
       </div>
     </Dialog>}
+  </>
+}
+
+function ProductRowActions({ row, onAction }: {
+  row: ListedProduct; onAction: (kind: 'archive' | 'restore' | 'delete') => void
+}) {
+  const menuId = useId()
+  const menu = useRef<HTMLDivElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  function closeMenu() {
+    setExpanded(false)
+    if (menu.current?.matches(':popover-open')) menu.current.hidePopover()
+  }
+  return <>
+    <Button tone="tertiary" className="op-icon op-row-menu-trigger" aria-label={'Mais ações para ' + row.name}
+      aria-controls={menuId} aria-expanded={expanded} popoverTarget={menuId} popoverTargetAction="toggle">
+      <Ellipsis size={18} aria-hidden="true" />
+    </Button>
+    <div ref={menu} id={menuId} className="op-row-menu" popover="auto" role="group"
+      aria-label={'Ações adicionais para ' + row.name}
+      onToggle={event => setExpanded(event.currentTarget.matches(':popover-open'))}
+      onClick={closeMenu}>
+      <Link className="op-button op-secondary" to={listPath + '/novo?duplicar=' + row.id}>Duplicar produto</Link>
+      <Button onClick={() => onAction(row.archived_at ? 'restore' : 'archive')}>
+        {row.archived_at ? 'Reativar produto' : 'Desativar produto'}
+      </Button>
+      {row.can_delete && <Button tone="danger" onClick={() => onAction('delete')}>Excluir produto</Button>}
+    </div>
   </>
 }
 

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Plus } from 'lucide-react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { useFormAction } from '../api/hooks'
 import type { Unit } from '../pages/catalog/types'
@@ -189,7 +189,7 @@ function Materials() {
     </tr></thead><tbody>{list.data.items.map(item => <tr key={item.id}>
       <th scope="row">{item.name}</th><td className="op-amount">{money(item.purchase_cost)}</td>
       <td>{decimal(item.purchase_quantity)} {item.purchase_unit_code}</td><td className="op-amount">{unitMoney(item.unit_cost)}</td>
-      <td>{item.product_count ?? 'Indisponível'}</td>{admin && <td><Button onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}>Editar</Button></td>}
+      <td>{item.product_count ?? 'Indisponível'}</td>{admin && <td><Button className="op-table-action" onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}><Pencil size={14} aria-hidden="true" />Editar</Button></td>}
     </tr>)}</tbody></table></div> : <p className="op-panel">{list.search ? 'Não encontramos materiais com esse nome.' : 'Cadastre seu primeiro material para começar.'}</p>}
       <Pager page={list.data} onChange={list.onChange} /></>}
     {drawer && <><Status loading={units.loading} error={units.error} retry={units.reload} message={units.loading ? 'Carregando unidades...' : undefined} />
@@ -212,12 +212,12 @@ function Stages() {
     <Status loading={list.loading} error={list.error} retry={list.reload} message={list.loading ? 'Carregando etapas...' : undefined} />
     {message && <Status message={message} />}
     {list.data && <>{list.data.items.length ? <div className="op-table-wrap"><table className="op-table"><thead><tr>
-      <th scope="col">Etapa</th><th scope="col">Custo por unidade</th><th scope="col">Descrição</th><th scope="col">Produtos</th>{admin && <th scope="col">Ações</th>}
+      <th scope="col">Etapa</th><th scope="col">Custo por unidade</th><th scope="col">Produtos</th>{admin && <th scope="col">Ações</th>}
     </tr></thead><tbody>{list.data.items.map(item => <tr key={item.id}>
-      <th scope="row">{item.name}</th><td className="op-amount">{money(item.cost_per_unit)}</td><td>{item.description || '—'}</td>
+      <th scope="row">{item.name}</th><td className="op-amount">{money(item.cost_per_unit)}</td>
       <td>{item.product_count ?? 'Indisponível'}</td>{admin && <td><div className="op-actions">
-        <Button onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}>Editar</Button>
-        <Button tone="danger" onClick={() => setRemove(item)} aria-label={'Excluir ' + item.name}>Excluir</Button>
+        <Button className="op-table-action" onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}><Pencil size={14} aria-hidden="true" />Editar</Button>
+        <Button className="op-table-action" tone="danger" onClick={() => setRemove(item)} aria-label={'Excluir ' + item.name}><Trash2 size={14} aria-hidden="true" />Excluir</Button>
       </div></td>}
     </tr>)}</tbody></table></div> : <p className="op-panel">{list.search ? 'Não encontramos etapas com esse nome.' : 'Cadastre sua primeira etapa de produção.'}</p>}
       <Pager page={list.data} onChange={list.onChange} /></>}

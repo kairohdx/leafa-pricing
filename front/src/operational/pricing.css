@@ -14,7 +14,7 @@
 .op .op-expenses, .op .op-fee-fieldset { min-inline-size: 0; padding: 0; border: 0; }
 .op .op-expenses { display: flex; gap: .5rem 1rem; flex-wrap: wrap; margin: .75rem 0; }
 .op :is(.op-expenses, .op-fee-fieldset) legend { font-size: .95rem; font-weight: 650; margin-bottom: .35rem; padding: 0; }
-.op .op-expenses label, .op .op-checkbox { display: flex; gap: .5rem; align-items: center; min-height: 2.1rem; }
+.op .op-expenses label, .op .op-checkbox { display: flex; gap: .5rem; align-items: center; min-height: 44px; cursor: pointer; }
 .op .op-checkbox { margin: .55rem 0; }
 .op .op-expenses small, .op .op-group-row small { color: var(--op-muted, inherit); }
 .op .op-groups { display: grid; gap: .45rem; }
@@ -23,7 +23,7 @@
 .op .op-group-title { display: flex; align-items: center; gap: .4rem; min-width: 0; min-height: 2.65rem; padding: 0; cursor: pointer; background: transparent; color: inherit; border: 0; text-align: left; }
 .op .op-group-title svg { flex: none; }
 .op :is(.op-group-title, .op-group-value) :is(strong, small) { line-height: 1.25; overflow-wrap: anywhere; }
-.op .op-group-title small, .op .op-group-value > small { display: block; font-size: .78rem; }
+.op .op-group-title small, .op .op-group-value > small { display: block; font-size: .8125rem; line-height: 1.4; }
 .op .op-group-value > strong { display: flex; gap: .2rem; align-items: center; min-height: 1.85rem; font-variant-numeric: tabular-nums; }
 .op .op-group-details { padding: .85rem; border-top: 1px solid var(--op-border); }
 .op .op-compare-table th { white-space: normal; }
@@ -47,7 +47,7 @@
 .op .op-fee-fieldset { border-top: 1px solid var(--op-border); margin: 1rem 0; padding-top: .65rem; }
 .op .op-fee-row { border: 1px solid var(--op-border); border-radius: .45rem; margin: .6rem 0; padding: .7rem; }
 .op .op-fee-row > button { margin-top: .5rem; }
-.op .op-tabs a { display: inline-flex; align-items: center; padding: .5rem .65rem; min-height: 2.3rem; text-decoration: none; color: inherit; border-bottom: 2px solid transparent; }
+.op .op-tabs a { display: inline-flex; align-items: center; text-decoration: none; color: inherit; border-bottom: 2px solid transparent; }
 .op .op-tabs a[aria-current="page"] { border-bottom-color: var(--op-accent); font-weight: 650; }
 
 @media (max-width: 960px) {

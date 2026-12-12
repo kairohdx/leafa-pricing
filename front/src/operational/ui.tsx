@@ -55,7 +55,7 @@ export function useQuery<T>(path: string | null, body?: string) {
   }
 }
 
-export function Button({ tone = 'secondary', className = '', type = 'button', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: 'primary' | 'secondary' | 'danger' }) {
+export function Button({ tone = 'secondary', className = '', type = 'button', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: 'primary' | 'secondary' | 'tertiary' | 'danger' }) {
   return <button {...props} type={type} className={'op-button op-' + tone + ' ' + className} />
 }
 
@@ -114,6 +114,7 @@ type NumericProps = InputProps & Partial<DecimalOptions>
 function NumericInput({ kind, label, value, onChange, help, error, scale = 6, max, allowZero = true, ...props }: NumericProps & { kind: 'currency' | 'percentage' | 'quantity' | 'integer' }) {
   const id = useId()
   const input = useRef<HTMLInputElement>(null)
+  const clearedZero = useRef(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [seenValue, setSeenValue] = useState(value)
   const [visited, setVisited] = useState(false)
@@ -146,8 +147,22 @@ function NumericInput({ kind, label, value, onChange, help, error, scale = 6, ma
     <input {...props} ref={input} id={id} inputMode={kind === 'integer' ? 'numeric' : 'decimal'}
       maxLength={props.maxLength ?? 60} value={editing ?? formatted} aria-invalid={Boolean(hint)}
       aria-describedby={describedBy(id, help, hint)}
-      onFocus={() => setEditing(normalized?.replace('.', ',') ?? value)}
-      onBlur={() => { setVisited(true); setEditing(null) }}
+      onFocus={() => {
+        const isZero = normalized !== null && !/[1-9]/.test(normalized.replace(/\D/g, ''))
+        if (isZero) {
+          clearedZero.current = true
+          change('')
+        } else {
+          clearedZero.current = false
+          setEditing(normalized?.replace('.', ',') ?? value)
+        }
+      }}
+      onBlur={() => {
+        setVisited(true)
+        setEditing(null)
+        if (!value && allowZero && (props.required || clearedZero.current)) onChange('0')
+        clearedZero.current = false
+      }}
       onInvalid={() => setVisited(true)}
       onChange={event => change(event.currentTarget.value)}
       onPaste={event => {
@@ -237,7 +252,7 @@ export function CopyPrice({ value }: { value: string }) {
       setMessage('Não foi possível copiar. Selecione o preço e copie manualmente.')
     }
   }
-  return <span className="op-copy"><Button className="op-icon" title="Copiar preço" aria-label="Copiar preço" onClick={copy}><Copy size={16} aria-hidden="true" /></Button>
+  return <span className="op-copy"><Button tone="tertiary" className="op-icon" title="Copiar preço" aria-label="Copiar preço" onClick={copy}><Copy size={16} aria-hidden="true" /></Button>
     {message && <span className="op-copy-feedback" role="status">{message}</span>}</span>
 }
 
@@ -246,9 +261,9 @@ export function Pager({ page, onChange }: { page: Page<unknown>; onChange: (page
   const first = (page.page - 1) * page.page_size + 1
   const last = Math.min(page.total, first + page.items.length - 1)
   return <nav className="op-pager" aria-label="Paginação"><span>{first <= last ? 'Mostrando ' + first + '–' + last + ' de ' + page.total : 'Página sem resultados'}</span>
-    <div><Button className="op-icon" aria-label="Página anterior" disabled={!page.has_previous} onClick={() => onChange(page.page - 1)}><ChevronLeft size={18} /></Button>
+    <div><Button tone="tertiary" className="op-icon" aria-label="Página anterior" disabled={!page.has_previous} onClick={() => onChange(page.page - 1)}><ChevronLeft size={18} /></Button>
       <span aria-current="page">{page.page}</span>
-      <Button className="op-icon" aria-label="Próxima página" disabled={!page.has_next} onClick={() => onChange(page.page + 1)}><ChevronRight size={18} /></Button></div></nav>
+      <Button tone="tertiary" className="op-icon" aria-label="Próxima página" disabled={!page.has_next} onClick={() => onChange(page.page + 1)}><ChevronRight size={18} /></Button></div></nav>
 }
 
 export function Status({ loading, error, retry, message, loadingMessage }: { loading?: boolean; error?: string; retry?: () => void; message?: string; loadingMessage?: string }) {
@@ -293,7 +308,7 @@ function Layer({ title, children, onClose, dirty, busy, drawer = false }: LayerP
   }
   return <dialog ref={dialog} className={drawer ? 'op-layer op-drawer' : 'op-layer op-dialog'} aria-labelledby={id} aria-modal="true"
     onCancel={event => { event.preventDefault(); close() }}>
-    <header><h2 id={id}>{title}</h2><Button className="op-icon" aria-label="Fechar" disabled={busy} onClick={close}><X size={20} /></Button></header>
+    <header><h2 id={id}>{title}</h2><Button tone="tertiary" className="op-icon" aria-label="Fechar" disabled={busy} onClick={close}><X size={20} /></Button></header>
     <div className="op-layer-content">
       <div hidden={confirmClose}><LayerClose.Provider value={close}>{children}</LayerClose.Provider></div>
       {confirmClose && <div className="op-notice" role="status"><p>Você tem alterações não salvas. Deseja sair mesmo assim?</p>
