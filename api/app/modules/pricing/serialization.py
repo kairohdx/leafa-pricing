@@ -1,3 +1,4 @@
+from decimal import Decimal, ROUND_CEILING, localcontext
 from uuid import UUID
 
 from app.modules.pricing.sales_calculation import (
@@ -95,6 +96,8 @@ def serialize_pricing_result(result: PricingResult) -> dict[str, object]:
         }
     else:
         details = _serialize_commercial_details(result.details)
+        if isinstance(result.parameters, FixedGainParameters):
+            details["target_gain"] = _target_gain_text(result.details.target_gain)
 
     return common | {
         "status": "available",
@@ -141,6 +144,17 @@ def _serialize_fee_band(
             else None
         ),
     }
+
+
+def _target_gain_text(value: Decimal) -> str:
+    # Preserve the existing two-decimal ceiling at the API boundary. Internal
+    # eligibility checks retain the full target precision.
+    with localcontext() as context:
+        context.prec = 60
+        return format(
+            value.quantize(Decimal("0.01"), rounding=ROUND_CEILING),
+            ".2f",
+        )
 
 
 def serialize_settlement_result(
@@ -190,7 +204,7 @@ def serialize_minimum_announced_price_result(
         return {
             "status": "unavailable",
             "reason": result.reason,
-            "target_gain": str(result.target_gain),
+            "target_gain": _target_gain_text(result.target_gain),
             "announced_price": None,
         }
 
@@ -199,7 +213,7 @@ def serialize_minimum_announced_price_result(
         "reason": None,
         "goal_type": result.goal_type,
         "goal_value": str(result.goal_value),
-        "target_gain": money_text(result.target_gain),
+        "target_gain": _target_gain_text(result.target_gain),
         "discount_percent": str(result.discount_percent),
         "announced_price": money_text(result.announced_price),
         "regular": serialize_simulation_result(result.regular),
@@ -214,7 +228,7 @@ def serialize_maximum_discount_result(
         return {
             "status": "unavailable",
             "reason": result.reason,
-            "target_gain": str(result.target_gain),
+            "target_gain": _target_gain_text(result.target_gain),
             "maximum_discount_percent": None,
         }
 
@@ -222,7 +236,7 @@ def serialize_maximum_discount_result(
         "status": "available",
         "reason": None,
         "goal_type": result.goal_type,
-        "target_gain": str(result.target_gain),
+        "target_gain": _target_gain_text(result.target_gain),
         "maximum_discount_percent": str(result.maximum_discount_percent),
         "simulation": serialize_simulation_result(result.simulation),
     }

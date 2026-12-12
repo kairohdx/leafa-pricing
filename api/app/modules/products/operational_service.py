@@ -182,20 +182,22 @@ def delete_product(db, auth, product_id, request_id):
 def preview_product(db, auth, data):
     current = products_service.detail(db, auth, data.product_id) if data.product_id is not None else None
     materials, stages, units, rule = _load_dependencies(db, auth, data, current)
-    material_rows, stage_rows, costs = [], [], []
+    material_rows, stage_rows, material_costs, production_costs = [], [], [], []
     for link in data.materials:
         material = materials[link.material_id]
         _, amount = CostEngine.component(material.purchase_cost, material.purchase_quantity,
                                          link.quantity, units[material.purchase_unit_code], units[link.unit_code])
-        costs.append(amount)
+        material_costs.append(amount)
         material_rows.append({"material_id": link.material_id, "cost": money_text(amount)})
     with localcontext() as context:
         context.prec = 50
         for link in data.production_stages:
             amount = stages[link.production_stage_id].cost_per_unit * link.quantity
-            costs.append(amount)
+            production_costs.append(amount)
             stage_rows.append({"production_stage_id": link.production_stage_id, "cost": money_text(amount)})
-    total = CostEngine.total(costs)
+    material_total = CostEngine.total(material_costs) or Decimal(0)
+    production_total = CostEngine.total(production_costs) or Decimal(0)
+    total = CostEngine.total(material_costs + production_costs)
     profile_record = fee_profile(db, auth)
     profile = (
         to_domain_profile(profile_record)
@@ -227,6 +229,8 @@ def preview_product(db, auth, data):
             except ValueError:
                 reason = "Não foi possível calcular o preço com os dados atuais. Confira os custos e a regra de preço."
     return {
+        "material_cost": money_text(material_total),
+        "production_cost": money_text(production_total),
         "total_cost": money_text(total) if total is not None else None,
         "reference_price": (
             money_text(reference) if reference is not None else None

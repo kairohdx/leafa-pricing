@@ -8,7 +8,7 @@ import { OperationalHome, OperationalLayout, ThemeSelect } from './OperationalLa
 import { ProductEditor, ProductList } from './Products'
 import { Settings } from './Settings'
 import { Supplies } from './Supplies'
-import { Button, CopyPrice, CurrencyInput, IntegerInput, PercentageInput, QuantityInput, useQuery } from './ui'
+import { Button, CopyPrice, CurrencyInput, IntegerInput, PercentageInput, QuantityInput, SearchInput, useQuery } from './ui'
 import { canonicalDecimal, numericPaste } from './numbers'
 import { defaultSimulation, discountSteps, normalizeSimulation, usePreferences } from './preferences'
 
@@ -30,7 +30,7 @@ const product = { id: 'p1', name: 'Peça artesanal', sku: 'PECA', description: n
 const fetchMock = vi.fn<typeof fetch>()
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
 const page = (items: unknown[]) => ({ items, total: items.length, page: 1, page_size: 20, total_pages: 1, has_previous: false, has_next: false })
-const preview = { total_cost: '8.75', reference_price: '10.94', estimated_gain: '0.24', effective_price: '8.21', reason: null,
+const preview = { material_cost: '8.75', production_cost: '5.00', total_cost: '13.75', reference_price: '10.94', estimated_gain: '0.24', effective_price: '8.21', reason: null,
   materials: [{ material_id: material.id, cost: '8.75' }], production_stages: [{ production_stage_id: stage.id, cost: '5.00' }] }
 
 async function baseline(target: RequestInfo | URL, init?: RequestInit) {
@@ -88,17 +88,24 @@ beforeEach(() => {
 })
 
 describe('inputs operacionais', () => {
+  it('não reserva o espaço de erro dos campos nas barras de busca', () => {
+    render(<SearchInput label="Buscar produtos" value="" onChange={vi.fn()} />)
+    expect(screen.getByLabelText('Buscar produtos').closest('.op-field')?.querySelector('.op-field-error')).toBeNull()
+  })
+
   it('oculta zeros decimais finais na visualização sem alterar a precisão original', async () => {
     const person = userEvent.setup()
     function LoadedValues() {
       const [rate, setRate] = useState('10.000000')
       const [fraction, setFraction] = useState('0.125000')
       const [amount, setAmount] = useState('12.340000')
+      const [quantity, setQuantity] = useState('1.000000')
       return <div>
         <PercentageInput label="Taxa" value={rate} scale={12} onChange={setRate} />
         <PercentageInput label="Fração" value={fraction} scale={12} onChange={setFraction} />
         <CurrencyInput label="Valor monetário" value={amount} scale={12} onChange={setAmount} />
-        <output data-testid="loaded-values">{[rate, fraction, amount].join('|')}</output>
+        <QuantityInput label="Quantidade carregada" value={quantity} onChange={setQuantity} />
+        <output data-testid="loaded-values">{[rate, fraction, amount, quantity].join('|')}</output>
       </div>
     }
     render(<LoadedValues />)
@@ -106,17 +113,23 @@ describe('inputs operacionais', () => {
     const rate = screen.getByLabelText('Taxa')
     const fraction = screen.getByLabelText('Fração')
     const amount = screen.getByLabelText('Valor monetário')
+    const quantity = screen.getByLabelText('Quantidade carregada')
     expect(rate).toHaveValue('10')
     expect(fraction).toHaveValue('0,125')
     expect(amount).toHaveValue('12,34')
+    expect(quantity).toHaveValue('1')
     await person.click(rate)
     expect(rate).toHaveValue('10')
-    expect(screen.getByTestId('loaded-values')).toHaveTextContent('10.000000|0.125000|12.340000')
+    expect(screen.getByTestId('loaded-values')).toHaveTextContent('10.000000|0.125000|12.340000|1.000000')
     await person.click(amount)
     expect(amount).toHaveValue('12,340000')
     fireEvent.blur(amount)
     expect(amount).toHaveValue('12,34')
-    expect(screen.getByTestId('loaded-values')).toHaveTextContent('10.000000|0.125000|12.340000')
+    await person.click(quantity)
+    expect(quantity).toHaveValue('1')
+    fireEvent.blur(quantity)
+    expect(quantity).toHaveValue('1')
+    expect(screen.getByTestId('loaded-values')).toHaveTextContent('10.000000|0.125000|12.340000|1.000000')
   })
 
   function Fields() {
@@ -287,14 +300,21 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
   mount('/operacao/produtos/novo')
   await person.type(await screen.findByLabelText('Nome do produto'), 'Produto novo')
   await person.type(screen.getByLabelText('Código ou SKU (opcional)'), 'SKU-NOVO')
+  const summary = screen.getByRole('complementary', { name: 'Resumo de custos' })
+  expect(within(summary).getAllByRole('definition')).toHaveLength(5)
+  expect(within(summary).getByText('Preço de referência')).toBeInTheDocument()
+  expect(within(summary).getByText('Preço com desconto')).toBeInTheDocument()
+  expect(within(summary).getByText('Ganho estimado por unidade')).toBeInTheDocument()
   const productForm = screen.getByLabelText('Nome do produto').closest('form')
   expect(productForm).toHaveProperty('noValidate', true)
   expect(screen.getByRole('button', { name: /Etapa 1: Identificação do produto, atual/ })).toHaveAttribute('aria-current', 'step')
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  expect(within(summary).getAllByRole('definition')).toHaveLength(5)
   const trigger = await screen.findByRole('button', { name: 'Cadastrar material' })
   await waitFor(() => expect(trigger).toBeEnabled())
   await person.click(trigger)
   const drawer = screen.getByRole('dialog', { name: 'Novo material' })
+  expect(within(drawer).getByText('Informe valor, quantidade e unidade para visualizar a relação.')).toBeInTheDocument()
   await person.type(within(drawer).getByLabelText('Nome do material'), 'Resina')
   await person.type(within(drawer).getByLabelText('Valor pago'), '70')
   await person.type(within(drawer).getByLabelText('Quantidade inclusa nesse valor'), '1')
@@ -322,6 +342,10 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
   await person.click(await screen.findByRole('button', { name: /^Acréscimo de 25%/ }))
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
   expect(screen.getByText('SKU-NOVO')).toBeVisible()
+  expect(screen.getByText('Subtotal de materiais')).toBeVisible()
+  expect(screen.getByText('Subtotal de produção')).toBeVisible()
+  expect(screen.getByText('Custo total do produto')).toBeVisible()
+  expect(within(summary).getAllByRole('definition')).toHaveLength(5)
   await person.click(screen.getByRole('button', { name: 'Salvar produto' }))
   expect(await screen.findByText('Produto cadastrado com sucesso.')).toBeInTheDocument()
   const calls = fetchMock.mock.calls.filter(([path, options]) => String(path).endsWith('/operational/products') && options?.method === 'POST')
@@ -330,8 +354,31 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
     materials: [{ material_id: 'm1', quantity: '125', unit_code: 'g' }], production_stages: [] })
 })
 
+it('marca a lista de produtos anterior como desatualizada durante a troca de filtro', async () => {
+  const person = userEvent.setup()
+  let finish!: (response: Response) => void
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).includes('/operational/products?') && String(target).includes('archived=true')) {
+      return new Promise<Response>(resolve => { finish = resolve })
+    }
+    return baseline(target, init)
+  })
+  mount('/operacao/produtos')
+  expect(await screen.findByText('Você ainda não cadastrou nenhum produto.')).toBeInTheDocument()
+
+  await person.click(screen.getByRole('checkbox', { name: 'Mostrar desativados' }))
+  expect(screen.getByRole('status')).toHaveTextContent('A lista anterior permanece visível enquanto os produtos são atualizados.')
+  expect(screen.getByText('Atualizando a lista de produtos...')).toBeInTheDocument()
+  expect(screen.queryByText('Nenhum produto desativado.')).not.toBeInTheDocument()
+
+  await act(async () => finish(json(page([]))))
+  expect(screen.getByText('Nenhum produto desativado.')).toBeInTheDocument()
+})
+
 it('abre a edição com etapas acessíveis e carrega a prévia de custos do backend', async () => {
   const person = userEvent.setup()
+  fetchMock.mockImplementation(async (target, init) => String(target).endsWith('/operational/products/preview') && init?.method === 'POST'
+    ? json({ ...preview, estimated_gain: '-0.24' }) : baseline(target, init))
   mount('/operacao/produtos/p1')
   expect(await screen.findByRole('heading', { name: 'Editar produto' })).toBeVisible()
   const reviewStep = await screen.findByRole('button', { name: /Etapa 5: Conferir produto, concluída/ })
@@ -343,6 +390,7 @@ it('abre a edição com etapas acessíveis e carrega a prévia de custos do back
   expect(await screen.findByRole('heading', { name: 'Conferir produto' })).toBeVisible()
   expect(screen.getByText('Código ou SKU')).toBeVisible()
   expect(screen.getAllByText('R$ 8,75').length).toBeGreaterThan(0)
+  expect(screen.getByText('Ganho estimado por unidade').parentElement?.querySelector('dd')).toHaveClass('op-loss')
   await person.click(screen.getByRole('button', { name: /Etapa 2: Materiais utilizados, concluída/ }))
   const quantity = screen.getByLabelText('Quantidade utilizada')
   await person.clear(quantity)
@@ -384,10 +432,15 @@ it('mostra a mensagem no campo inválido sem tooltip nativo e bloqueia o avanço
   const person = userEvent.setup()
   mount('/operacao/produtos/novo')
   const name = await screen.findByLabelText('Nome do produto')
+  const errorSlot = name.parentElement?.querySelector('.op-field-error')
+  expect(errorSlot).toHaveAttribute('aria-hidden', 'true')
+  expect(errorSlot?.textContent).toBe('\u00a0')
   expect(name.closest('form')).toHaveProperty('noValidate', true)
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
   expect(await screen.findByText('Informe o nome do produto.')).toBeVisible()
-  expect(name).toHaveFocus()
+  expect(errorSlot).toHaveTextContent('Informe o nome do produto.')
+  expect(errorSlot).toHaveAttribute('aria-hidden', 'false')
+  await waitFor(() => expect(name).toHaveFocus())
   expect(screen.getByRole('button', { name: 'Continuar' })).toBeVisible()
   expect(fetchMock.mock.calls.some(([path, options]) => String(path).endsWith('/operational/products') && options?.method === 'POST')).toBe(false)
 })
@@ -577,4 +630,48 @@ it('cancela consultas anteriores e ignora uma resposta tardia', async () => {
   await act(async () => { requests.get('one')!.send(json({ label: 'Resposta antiga' })) })
   expect(screen.getByText('Resposta atual')).toBeInTheDocument()
   expect(screen.queryByText('Resposta antiga')).not.toBeInTheDocument()
+})
+
+it('preserva os dados da mesma consulta como desatualizados durante espera e campos inválidos', async () => {
+  let finish!: (response: Response) => void
+  let signal: AbortSignal | undefined
+  fetchMock.mockImplementation(async (target, options) => {
+    const path = String(target)
+    if (!path.includes('/operational/delayed?value=')) return baseline(target, options)
+    const value = path.split('=').pop()
+    if (value === 'one' || value === 'three') return json({ label: 'Resposta ' + value })
+    signal = options?.signal ?? undefined
+    return new Promise<Response>(resolve => { finish = resolve })
+  })
+
+  function Delayed() {
+    const { status } = useAuth()
+    const [value, setValue] = useState('one')
+    const [valid, setValid] = useState(true)
+    const query = useQuery<{ label: string }>('/operational/delayed?value=' + value, undefined, valid)
+    if (status !== 'authenticated') return null
+    return <><Button onClick={() => setValue('two')}>Atualizar</Button>
+      <Button onClick={() => setValid(false)}>Tornar inválido</Button>
+      <Button onClick={() => { setValue('three'); setValid(true) }}>Corrigir</Button>
+      <output data-testid="delayed-result">{query.data?.label}</output>
+      <output data-testid="delayed-state">{query.stale ? 'desatualizado' : query.loading ? 'carregando' : 'atual'}</output>
+    </>
+  }
+
+  const person = userEvent.setup()
+  render(<AuthProvider><Delayed /></AuthProvider>)
+  await waitFor(() => expect(screen.getByTestId('delayed-result')).toHaveTextContent('Resposta one'))
+  await person.click(screen.getByRole('button', { name: 'Atualizar' }))
+  await waitFor(() => expect(signal).toBeDefined())
+  expect(screen.getByTestId('delayed-result')).toHaveTextContent('Resposta one')
+  expect(screen.getByTestId('delayed-state')).toHaveTextContent('desatualizado')
+  await person.click(screen.getByRole('button', { name: 'Tornar inválido' }))
+  expect(signal?.aborted).toBe(true)
+  expect(screen.getByTestId('delayed-result')).toHaveTextContent('Resposta one')
+  expect(screen.getByTestId('delayed-state')).toHaveTextContent('desatualizado')
+  await act(async () => finish(json({ label: 'Resposta antiga' })))
+  expect(screen.getByTestId('delayed-result')).toHaveTextContent('Resposta one')
+  await person.click(screen.getByRole('button', { name: 'Corrigir' }))
+  await waitFor(() => expect(screen.getByTestId('delayed-result')).toHaveTextContent('Resposta three'))
+  expect(screen.getByTestId('delayed-state')).toHaveTextContent('atual')
 })

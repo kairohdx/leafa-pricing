@@ -40,11 +40,11 @@ test('agrupa consumo equivalente, aplica despesas e alterna o modo de simulaçã
     await create('/operational/products', { name, pricing_rule_id: rule.id, materials: [{ material_id: material.id, unit_code, quantity }], production_stages: [] })
   }
   await page.goto('/operacao/configuracoes?aba=taxas')
-  await page.getByLabel('Comissão', { exact: true }).fill('10')
-  await page.getByLabel('Tarifa fixa', { exact: true }).fill('1')
+  await page.getByLabel('Comissão (%)', { exact: true }).fill('10')
+  await page.getByLabel('Tarifa fixa (R$)', { exact: true }).fill('1')
   await page.getByRole('button', { name: 'Adicionar despesa' }).click()
   await page.getByLabel('Nome da despesa').fill('Live')
-  await page.getByLabel('Percentual sobre o preço com desconto').fill('5')
+  await page.getByLabel('Percentual sobre preço com desconto (%)').fill('5')
   await page.getByRole('button', { name: 'Salvar taxas' }).click()
   await expect(page.getByRole('status').getByText('Alterações salvas.')).toBeVisible()
 
@@ -58,7 +58,8 @@ test('agrupa consumo equivalente, aplica despesas e alterna o modo de simulaçã
   await expect(group).toHaveCount(1)
   await expect(group.getByText('2 produtos vinculados')).toBeVisible()
   await expect(group.getByText('R$ 8,75')).toBeVisible()
-  await page.getByLabel('Desconto da promoção').fill('90')
+  await page.getByLabel('Desconto global').fill('90')
+  await page.locator('.op-expense-disclosure summary').click()
   await page.getByRole('checkbox', { name: /Live/ }).check()
   await expect(group.getByText('Ganho com 25%')).toBeVisible()
   await page.getByRole('button', { name: 'Aplicar', exact: true }).click()
@@ -109,8 +110,8 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
   await expect(createMaterial).toBeFocused()
   await createMaterial.click()
   await drawer.getByLabel('Nome do material').fill('Malha de algodão')
-  await drawer.getByLabel('Quanto você pagou? (R$)').fill('70,00')
-  await drawer.getByLabel('Quantas unidades comprou?').fill('1')
+  await drawer.getByLabel('Valor pago').fill('70,00')
+  await drawer.getByLabel('Quantidade inclusa nesse valor').fill('1')
   await drawer.getByLabel('Unidade de medida').selectOption('kg')
   await drawer.getByRole('button', { name: 'Salvar e adicionar' }).click()
   await expect(page.getByText('Material salvo e adicionado ao produto.')).toBeVisible()
@@ -119,8 +120,8 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
   await consumption.selectOption('g')
   await expect(page.getByLabel('Quantidade utilizada')).toHaveValue('')
   await page.getByLabel('Quantidade utilizada').fill('125')
-  await expect(page.getByRole('complementary', { name: 'Resumo de custos' }).getByText('R$ 8,75')).toBeVisible()
-  await page.getByRole('button', { name: 'Voltar', exact: true }).click()
+  await expect(page.getByRole('complementary', { name: 'Resumo de custos' }).getByText('R$ 8,75').first()).toBeVisible()
+  await page.getByRole('button', { name: /Etapa 1: Identificação do produto, concluída/ }).click()
   await expect(page.getByLabel('Nome do produto')).toHaveValue('Camiseta operacional')
   await next.click()
   await expect(page.getByLabel('Quantidade utilizada')).toHaveValue('125')
@@ -137,7 +138,7 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
   drawer = page.getByRole('dialog', { name: 'Nova regra de preço' })
   await drawer.getByLabel('Nome da regra').fill('Ganho de quatro reais')
   await drawer.getByLabel('Como calcular o preço').selectOption('fixed_addition')
-  await drawer.getByLabel('Acréscimo fixo', { exact: true }).fill('4')
+  await drawer.getByLabel('Valor adicional', { exact: true }).fill('4')
   await drawer.getByRole('button', { name: 'Salvar e selecionar' }).click()
   await next.click()
   await expect(page.getByRole('complementary', { name: 'Resumo de custos' }).getByText('R$ 17,75')).toBeVisible()
@@ -147,7 +148,7 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
   await expect(page.getByText('Produto cadastrado com sucesso.')).toBeVisible()
   const row = page.getByRole('row', { name: /Camiseta operacional/ })
   await expect(row.getByText('R$ 17,75')).toBeVisible()
-  await row.getByText('Mais ações').click()
+  await row.getByRole('button', { name: 'Mais ações para Camiseta operacional' }).click()
   await row.getByRole('link', { name: 'Duplicar produto' }).click()
   await expect(page.getByLabel('Código ou SKU (opcional)')).toHaveValue('')
   await page.getByLabel('Nome do produto').fill('Outra camiseta')
@@ -162,7 +163,7 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
   await expect(page.getByRole('row', { name: /Outra camiseta/ })).toBeVisible()
   await page.getByRole('link', { name: 'Insumos', exact: true }).click()
   await page.getByRole('button', { name: 'Editar Malha de algodão' }).click()
-  await page.getByLabel('Valor da compra (R$)').fill('72')
+  await page.getByLabel('Valor pago').fill('72')
   await page.getByRole('button', { name: 'Salvar alterações' }).click()
   const confirm = page.getByRole('dialog', { name: /Atualizar custo do material/ })
   await expect(confirm.getByText('Esta alteração afeta 2 produtos.')).toBeVisible()
@@ -170,4 +171,178 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
   await expect(page.getByText('Alterações salvas.')).toBeVisible()
   await page.getByRole('link', { name: 'Produtos', exact: true }).click()
   await expect(page.getByRole('row', { name: /Outra camiseta/ }).getByText('R$ 18,00')).toBeVisible()
+})
+
+test('preserva a simulação personalizada durante recálculos lentos nos temas e larguras operacionais', async ({ page, request }, testInfo) => {
+  test.setTimeout(90_000)
+  const headers = await account(page, request, 'simulacao-estavel-' + testInfo.project.name)
+  async function create(path: string, data: object) {
+    const response = await request.post('/api' + path, { headers, data })
+    expect(response.status(), await response.text()).toBe(201)
+    return response.json()
+  }
+
+  const material = await create('/materials', {
+    name: 'Tecido de teste', purchase_unit_code: 'm', purchase_quantity: '1.000000', purchase_cost: '20.00',
+  })
+  const rule = await create('/pricing-rules', {
+    name: 'Acréscimo de teste', strategy_key: 'markup_percent', parameters: { percentage: '30', rounding: 'none' },
+  })
+  const profile = await create('/marketplace-fee-profiles', { bands: [
+    { minimum_price: '0', maximum_price: null, commission_percent: '10', fixed_fee: '4' },
+  ] })
+  expect(profile.id).toBeTruthy()
+  const product = await create('/operational/products', {
+    name: 'Bolsa estável', sku: 'BOLSA-01', pricing_rule_id: rule.id,
+    materials: [{ material_id: material.id, quantity: '0.5', unit_code: 'm' }], production_stages: [],
+  })
+
+  await page.goto('/operacao/configuracoes?aba=aparencia')
+  await page.getByRole('radio', { name: 'Escuro', exact: true }).check()
+  await expect(page.locator('.op')).toHaveAttribute('data-theme', 'dark')
+  await page.goto(`/operacao/precificacao?produto=${product.id}`)
+
+  const delayedDiscounts: string[] = []
+  const requestedDiscounts: string[] = []
+  let failedDiscount: string | undefined
+  await page.route('**/api/catalog-simulation/preview', async route => {
+    const body = route.request().postDataJSON() as { discounts?: string[] }
+    const discount = body.discounts?.[0]
+    if (discount != null) requestedDiscounts.push(discount)
+    if (discount === '15' || discount === '20') {
+      delayedDiscounts.push(discount)
+      await new Promise(resolve => setTimeout(resolve, 900))
+      try { await route.continue() } catch { /* A latest request may abort this one. */ }
+      return
+    }
+    if (discount === '5') {
+      failedDiscount = discount
+      await new Promise(resolve => setTimeout(resolve, 700))
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'simulated failure' }) })
+      return
+    }
+    await route.continue()
+  })
+
+  const panel = page.getByRole('region', { name: 'Resultado da simulação' })
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('.op-result-primary dd').first()).not.toHaveText('—')
+  const initialGain = await panel.locator('.op-result-primary dd').first().textContent()
+  await panel.evaluate(element => element.setAttribute('data-stability-check', 'mounted'))
+  const discount = page.getByLabel('Desconto da promoção')
+  await discount.fill('15')
+  await expect(panel.getByRole('status')).toContainText('Atualizando resultado')
+  const spinner = panel.locator('.op-loading-spinner')
+  await expect(spinner).toBeVisible()
+  const darkSpinner = await spinner.boundingBox()
+  expect(darkSpinner?.width).toBeGreaterThanOrEqual(20)
+  expect(darkSpinner?.height).toBeGreaterThanOrEqual(20)
+  expect(await spinner.evaluate(element => getComputedStyle(element).color)).toBe('rgb(52, 211, 153)')
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe('rgb(16, 18, 20)')
+  await expect(panel).toHaveAttribute('aria-busy', 'true')
+  await expect(panel).toHaveAttribute('data-stability-check', 'mounted')
+  await expect(panel.locator('.op-result-primary dd').first()).toHaveText(initialGain || '')
+  await expect(discount).toBeFocused()
+  const scrollPosition = await page.evaluate(() => window.scrollY)
+  await page.waitForTimeout(200)
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrollPosition)
+  await expect.poll(() => delayedDiscounts.length).toBe(1)
+  await expect(panel).toHaveAttribute('aria-busy', 'false')
+  await expect(spinner).toHaveCount(0)
+  await expect(panel).toHaveAttribute('data-stability-check', 'mounted')
+  const lastSuccessfulGain = await panel.locator('.op-result-primary dd').first().textContent()
+
+  await discount.fill('')
+  await expect(panel.getByRole('status')).toContainText('parâmetros atuais estão incompletos')
+  await expect(panel).toHaveAttribute('aria-busy', 'false')
+  await expect(discount).toBeFocused()
+
+  await discount.fill('5')
+  await expect.poll(() => failedDiscount).toBe('5')
+  await expect(panel.getByRole('alert')).toBeVisible()
+  await expect(panel.getByRole('alert').getByRole('button', { name: 'Tentar novamente' })).toBeVisible()
+  await expect(panel.locator('.op-result-primary dd').first()).toHaveText(lastSuccessfulGain || '')
+  await expect(panel).toHaveAttribute('data-stability-check', 'mounted')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('simulacao-escura-atualizando.png'), fullPage: true })
+
+  await page.goto('/operacao/configuracoes?aba=desempenho')
+  await page.getByRole('checkbox', { name: 'Modo econômico' }).check()
+  await page.goto(`/operacao/precificacao?produto=${product.id}`)
+  await expect(page.locator('.op')).toHaveAttribute('data-economy', 'true')
+  const economicalDiscount = page.getByLabel('Desconto da promoção')
+  const requestCount = requestedDiscounts.length
+  await economicalDiscount.fill('20')
+  await page.waitForTimeout(500)
+  expect(requestedDiscounts).toHaveLength(requestCount)
+  await page.getByRole('button', { name: 'Calcular', exact: true }).click()
+  await expect.poll(() => requestedDiscounts.length).toBe(requestCount + 1)
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('.op-loading-spinner')).toBeVisible()
+  expect(await panel.locator('.op-loading-spinner').evaluate(element => getComputedStyle(element).color)).toBe('rgb(52, 211, 153)')
+  expect(await panel.locator('.op-loading-spinner').evaluate(element => getComputedStyle(element).animationName)).toBe('none')
+  await expect(panel).toHaveAttribute('aria-busy', 'true')
+  await expect(panel).toHaveAttribute('aria-busy', 'false', { timeout: 5000 })
+
+  await page.goto('/operacao/configuracoes?aba=aparencia')
+  await page.getByRole('radio', { name: 'Claro', exact: true }).check()
+  await page.goto(`/operacao/precificacao?produto=${product.id}`)
+  await expect(page.locator('.op')).toHaveAttribute('data-theme', 'light')
+  const lightDiscount = page.getByLabel('Desconto da promoção')
+  await lightDiscount.fill('20')
+  await page.getByRole('button', { name: 'Calcular', exact: true }).click()
+  await expect(panel.locator('.op-loading-spinner')).toBeVisible()
+  expect(await panel.locator('.op-loading-spinner').evaluate(element => getComputedStyle(element).color)).toBe('rgb(4, 120, 87)')
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe('rgb(244, 246, 249)')
+  await expect(panel).toHaveAttribute('aria-busy', 'false', { timeout: 5000 })
+  await expect(page.getByRole('region', { name: 'Resumo do produto' })).toBeVisible()
+  await page.route('**/api/operational/products/preview', async route => {
+    await new Promise(resolve => setTimeout(resolve, 700))
+    await route.continue()
+  })
+  await page.goto('/operacao/configuracoes?aba=desempenho')
+  await page.getByRole('checkbox', { name: 'Modo econômico' }).uncheck()
+  const summary = page.getByRole('complementary', { name: 'Resumo de custos' })
+  for (const theme of ['light', 'dark']) {
+    await page.emulateMedia({ reducedMotion: theme === 'dark' ? 'reduce' : 'no-preference' })
+    if (theme === 'dark') {
+      await page.goto('/operacao/configuracoes?aba=aparencia')
+      await page.getByRole('radio', { name: 'Escuro', exact: true }).check()
+    }
+    await page.goto(`/operacao/produtos/${product.id}`)
+    await expect(page.locator('.op')).toHaveAttribute('data-theme', theme)
+    await expect(summary.locator('.op-loading-spinner')).toBeVisible()
+    const pendingSummary = await summary.boundingBox()
+    expect(await summary.locator('.op-loading-spinner').evaluate(element => getComputedStyle(element).color))
+      .toBe(theme === 'dark' ? 'rgb(52, 211, 153)' : 'rgb(4, 120, 87)')
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor))
+      .toBe(theme === 'dark' ? 'rgb(16, 18, 20)' : 'rgb(244, 246, 249)')
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(theme)
+    expect(await summary.locator('.op-loading-spinner').evaluate(element => getComputedStyle(element).animationName))
+      .toBe(theme === 'dark' ? 'none' : 'op-result-spin')
+    await expect(summary.locator('.op-loading-spinner')).toHaveCount(0)
+    const settledSummary = await summary.boundingBox()
+    expect(pendingSummary && settledSummary && Math.abs(pendingSummary.height - settledSummary.height)).toBeLessThan(2)
+  }
+  await page.goto('/operacao/configuracoes?aba=aparencia')
+  await page.getByRole('radio', { name: 'Claro', exact: true }).check()
+  await page.goto(`/operacao/precificacao?produto=${product.id}`)
+  if (testInfo.project.name === 'desktop') {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const wideForm = await page.locator('.op-custom-form').boundingBox()
+    const wideResult = await page.getByRole('region', { name: 'Resultado da simulação' }).boundingBox()
+    expect(wideForm && wideResult && wideForm.x + wideForm.width <= wideResult.x).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath('simulacao-clara-desktop.png'), fullPage: true })
+    await page.setViewportSize({ width: 1024, height: 768 })
+    const notebookForm = await page.locator('.op-custom-form').boundingBox()
+    const notebookResult = await page.getByRole('region', { name: 'Resultado da simulação' }).boundingBox()
+    expect(notebookForm && notebookResult && notebookForm.x + notebookForm.width <= notebookResult.x).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath('simulacao-clara-notebook.png'), fullPage: true })
+  } else {
+    const mobileForm = await page.locator('.op-custom-form').boundingBox()
+    const mobileResult = await page.getByRole('region', { name: 'Resultado da simulação' }).boundingBox()
+    expect(mobileForm && mobileResult && mobileForm.y + mobileForm.height <= mobileResult.y).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath('simulacao-clara-mobile.png'), fullPage: true })
+  }
 })

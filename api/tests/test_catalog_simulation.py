@@ -1,3 +1,4 @@
+from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from uuid import UUID
@@ -118,6 +119,72 @@ def test_fixed_gain_rule_reference_and_discount_target_stay_fixed(catalog):
     })
     assert override.status_code == 200, override.text
     assert override.json()["items"][0]["override_price"] == "24.44"
+
+
+def test_temporary_rule_supplies_its_target_to_recommendations_and_limits(catalog):
+    client, admin, _ = catalog
+    product, saved_rule, _ = setup_simulation(client, admin)
+    temporary = {"strategy_key": "fixed_gain", "parameters": {"gain": "2.60"}}
+    request = {
+        "products": [{"product_id": product["id"]}],
+        "discounts": ["0"], "promotion_discount_percent": "0",
+        "pricing_override": temporary,
+    }
+
+    result = client.post("/catalog-simulation/preview", headers=admin, json=request)
+    assert result.status_code == 200, result.text
+    item = result.json()["items"][0]
+    assert item["reference_price"] == "16.25"
+    assert item["override_price"] == item["announced_price_used"]
+    assert item["target_gain"] == "2.60"
+    assert item["scenarios"][0]["meets_target"] is True
+    assert item["recommendation"]["announced_price"] == item["override_price"]
+    assert item["discount_limits"]["target_gain"]["target_gain"] == "2.60"
+    assert client.get(f"/products/{product['id']}", headers=admin).json()["pricing_rule_id"] == saved_rule["id"]
+
+    explicit = client.post("/catalog-simulation/preview", headers=admin, json=request | {
+        "target_gain": {"kind": "fixed", "value": "3.10"},
+    })
+    assert explicit.status_code == 200, explicit.text
+    explicit_item = explicit.json()["items"][0]
+    assert explicit_item["target_gain"] == "3.10"
+    assert Decimal(explicit_item["recommendation"]["announced_price"]) > Decimal(item["recommendation"]["announced_price"])
+
+    with_expense = client.post("/catalog-simulation/preview", headers=admin, json=request | {
+        "discounts": ["25"], "promotion_discount_percent": "25",
+        "applied_expenses": [{"name": "Live", "fixed_amount": "1.00"}],
+    })
+    assert with_expense.status_code == 200, with_expense.text
+    expense_item = with_expense.json()["items"][0]
+    assert expense_item["target_gain"] == "2.60"
+    assert Decimal(expense_item["recommendation"]["promotion"]["gain_after_all_conditional_expenses"]) >= Decimal("2.60")
+
+    zero = client.post("/catalog-simulation/preview", headers=admin, json=request | {
+        "pricing_override": {"strategy_key": "fixed_gain", "parameters": {"gain": "0"}},
+    })
+    assert zero.status_code == 200, zero.text
+    zero_item = zero.json()["items"][0]
+    assert zero_item["target_gain"] == "0.00"
+    assert zero_item["recommendation"]["announced_price"] is not None
+    assert zero_item["scenarios"][0]["meets_target"] is True
+
+    percent_goal = client.post("/catalog-simulation/preview", headers=admin, json=request | {
+        "pricing_override": {"strategy_key": "markup_percent", "parameters": {"percentage": "25"}},
+    })
+    assert percent_goal.status_code == 200, percent_goal.text
+    percent_item = percent_goal.json()["items"][0]
+    assert percent_item["target_gain"] == "3.25"
+    assert percent_item["recommendation"] is not None
+    assert percent_item["discount_limits"]["target_gain"]["target_gain"] == "3.25"
+
+    no_goal = client.post("/catalog-simulation/preview", headers=admin, json=request | {
+        "pricing_override": {"strategy_key": "cost_multiplier", "parameters": {"multiplier": "0.5"}},
+    })
+    assert no_goal.status_code == 200, no_goal.text
+    no_goal_item = no_goal.json()["items"][0]
+    assert no_goal_item["target_gain"] is None
+    assert no_goal_item["recommendation"] is None
+    assert "target_gain" not in no_goal_item["discount_limits"]
 
 
 def test_catalog_simulation_uses_bounded_queries_for_product_batches(catalog):

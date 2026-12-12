@@ -41,7 +41,7 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
     ? JSON.stringify({ purchase_cost: validCost, purchase_quantity: validQuantity, purchase_unit_code: draft.purchase_unit_code }) : undefined
   const debouncedBody = useDebounced(previewBody)
   const activeBody = economy || confirm ? manualPreview : debouncedBody
-  const quote = useQuery<{ unit_cost: string }>(activeBody && previewBody ? '/operational/materials/preview' : null, activeBody)
+  const quote = useQuery<{ unit_cost: string }>('/operational/materials/preview', activeBody, Boolean(activeBody && previewBody))
   const stale = activeBody !== previewBody
   const costChange = item && (validCost == null || !sameDecimal(item.purchase_cost, validCost)
     || validQuantity == null || !sameDecimal(item.purchase_quantity, validQuantity)
@@ -82,13 +82,19 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
         baseCode={item?.purchase_unit_code} onChange={purchase_unit_code => setDraft({ ...draft, purchase_unit_code,
           purchase_quantity: draft.purchase_unit_code ? '' : draft.purchase_quantity })}
         error={form.fields.purchase_unit_code} />
-      {validCost != null && validQuantity != null && draft.purchase_unit_code && <p className="op-purchase-summary" role="status">
-        Você paga <strong className="op-money-value">{money(validCost)}</strong> por {decimal(validQuantity)} {draft.purchase_unit_code}.
-      </p>}
-      <div className="op-notice"><strong>Custo por unidade</strong>
-        <span>{unitMoney(newCost ?? (!costChange ? item?.unit_cost : undefined))}</span>
+      <p className="op-purchase-summary" role="status" aria-live="polite">
+        {validCost != null && validQuantity != null && draft.purchase_unit_code
+          ? <>Você paga <strong className="op-money-value">{money(validCost)}</strong> por {decimal(validQuantity)} {draft.purchase_unit_code}.</>
+          : <span className="op-muted">Informe valor, quantidade e unidade para visualizar a relação.</span>}
+      </p>
+      <div className="op-notice" aria-busy={Boolean(quote.loading || quote.stale || stale)}><strong>Custo por unidade</strong>
+        <span>{unitMoney(quote.data?.unit_cost ?? (!costChange ? item?.unit_cost : undefined))}</span>
         {economy && stale && previewBody && <Button onClick={() => setManualPreview(previewBody)}>Calcular</Button>}
-        <Status loading={quote.loading} error={quote.error} retry={quote.reload} message={quote.loading ? 'Calculando custo...' : undefined} />
+        <div className="op-price-status-slot">
+          <Status loading={Boolean(quote.loading && !quote.stale)} error={quote.error} retry={quote.reload}
+            stale={Boolean(quote.stale || (quote.data && stale))} staleMessage="O custo exibido não corresponde aos valores atuais."
+            message={quote.loading ? 'Atualizando custo...' : undefined} />
+        </div>
       </div>
       <Status error={form.error} />
       <div className="op-actions op-actions-end"><LayerCancel disabled={form.busy} />
@@ -185,7 +191,8 @@ function Materials() {
   return <div className="op-stack">
     <div className="op-list-heading"><h2>Materiais</h2>{admin && <Button tone="primary" onClick={() => setDrawer('new')}><Plus size={16} />Cadastrar material</Button>}</div>
     <form className="op-search" onSubmit={list.onSubmit}><SearchInput label="Buscar materiais" value={list.input} onChange={list.setInput} /><Button type="submit">Buscar</Button></form>
-    <Status loading={list.loading} error={list.error} retry={list.reload} message={list.loading ? 'Carregando materiais...' : undefined} />
+    <Status loading={Boolean(list.loading && !list.stale)} error={list.error} retry={list.reload} stale={list.stale}
+      staleMessage="A lista anterior permanece visível enquanto os materiais são atualizados." message={list.loading ? 'Carregando materiais...' : undefined} />
     {message && <Status message={message} />}
     {list.data && <>{list.data.items.length ? <div className="op-table-wrap"><table className="op-table"><thead><tr>
       <th scope="col">Material</th><th scope="col">Valor da compra</th><th scope="col">Quantidade comprada</th>
@@ -194,7 +201,8 @@ function Materials() {
       <th scope="row">{item.name}</th><td className="op-amount">{money(item.purchase_cost)}</td>
       <td>{decimal(item.purchase_quantity)} {item.purchase_unit_code}</td><td className="op-amount">{unitMoney(item.unit_cost)}</td>
       <td>{item.product_count ?? 'Indisponível'}</td>{admin && <td><Button className="op-table-action" onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}><Pencil size={14} aria-hidden="true" />Editar</Button></td>}
-    </tr>)}</tbody></table></div> : <p className="op-panel">{list.search ? 'Não encontramos materiais com esse nome.' : 'Cadastre seu primeiro material para começar.'}</p>}
+    </tr>)}</tbody></table></div> : <p className="op-panel">{list.stale ? 'Atualizando a lista de materiais...'
+      : list.search ? 'Não encontramos materiais com esse nome.' : 'Cadastre seu primeiro material para começar.'}</p>}
       <Pager page={list.data} onChange={list.onChange} /></>}
     {drawer && <><Status loading={units.loading} error={units.error} retry={units.reload} message={units.loading ? 'Carregando unidades...' : undefined} />
       {units.data && <MaterialDrawer item={drawer === 'new' ? undefined : drawer} units={units.data}
@@ -213,7 +221,8 @@ function Stages() {
   return <div className="op-stack">
     <div className="op-list-heading"><h2>Etapas de produção</h2>{admin && <Button tone="primary" onClick={() => setDrawer('new')}><Plus size={16} />Cadastrar etapa de produção</Button>}</div>
     <form className="op-search" onSubmit={list.onSubmit}><SearchInput label="Buscar etapas" value={list.input} onChange={list.setInput} /><Button type="submit">Buscar</Button></form>
-    <Status loading={list.loading} error={list.error} retry={list.reload} message={list.loading ? 'Carregando etapas...' : undefined} />
+    <Status loading={Boolean(list.loading && !list.stale)} error={list.error} retry={list.reload} stale={list.stale}
+      staleMessage="A lista anterior permanece visível enquanto as etapas são atualizadas." message={list.loading ? 'Carregando etapas...' : undefined} />
     {message && <Status message={message} />}
     {list.data && <>{list.data.items.length ? <div className="op-table-wrap"><table className="op-table"><thead><tr>
       <th scope="col">Etapa</th><th scope="col">Custo por unidade</th><th scope="col">Produtos</th>{admin && <th scope="col">Ações</th>}
@@ -223,7 +232,8 @@ function Stages() {
         <Button className="op-table-action" onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}><Pencil size={14} aria-hidden="true" />Editar</Button>
         <Button className="op-table-action" tone="danger" onClick={() => setRemove(item)} aria-label={'Excluir ' + item.name}><Trash2 size={14} aria-hidden="true" />Excluir</Button>
       </div></td>}
-    </tr>)}</tbody></table></div> : <p className="op-panel">{list.search ? 'Não encontramos etapas com esse nome.' : 'Cadastre sua primeira etapa de produção.'}</p>}
+    </tr>)}</tbody></table></div> : <p className="op-panel">{list.stale ? 'Atualizando a lista de etapas...'
+      : list.search ? 'Não encontramos etapas com esse nome.' : 'Cadastre sua primeira etapa de produção.'}</p>}
       <Pager page={list.data} onChange={list.onChange} /></>}
     {drawer && <StageDrawer item={drawer === 'new' ? undefined : drawer}
       onClose={() => setDrawer(null)} onSaved={() => { setMessage(drawer === 'new' ? 'Etapa cadastrada.' : 'Alterações salvas.'); setDrawer(null); list.reload() }} />}

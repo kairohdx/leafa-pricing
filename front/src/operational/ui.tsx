@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, Copy, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Copy, LoaderCircle, X } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { ApiError } from '../api/client'
 import type { Page } from '../api/hooks'
@@ -26,14 +26,15 @@ export function useDebounced<T>(value: T, delay = 350) {
   return stable
 }
 
-export function useQuery<T>(path: string | null, body?: string) {
+export function useQuery<T>(path: string | null, body?: string, enabled = true) {
   const { api, identity } = useAuth()
   const [revision, setRevision] = useState(0)
   const owner = path && identity ? JSON.stringify([identity.company.id, identity.user.id, path.split('?')[0]]) : ''
   const key = JSON.stringify([owner, path, body, revision])
+  const active = Boolean(path && owner && enabled)
   const [result, setResult] = useState<{ key: string; owner: string; data?: T; error?: string; status?: number }>({ key: '', owner: '' })
   useEffect(() => {
-    if (!path || !owner) return
+    if (!active || !path || !owner) return
     const controller = new AbortController()
     void api<T>(path, { signal: controller.signal, ...(body === undefined ? {} : { method: 'POST', body }) })
       .then((data) => { if (!controller.signal.aborted) setResult({ key, owner, data }) })
@@ -44,13 +45,16 @@ export function useQuery<T>(path: string | null, body?: string) {
         }))
       })
     return () => controller.abort()
-  }, [api, path, body, key, owner])
+  }, [api, path, body, key, owner, active])
+  const data = owner && result.owner === owner ? result.data : undefined
+  const current = Boolean(active && result.key === key && !result.error)
   return {
-    data: owner && result.owner === owner ? result.data : undefined,
-    loading: Boolean(path && result.key !== key),
-    current: Boolean(path && result.key === key && !result.error),
-    error: path && result.key === key ? result.error : undefined,
-    status: path && result.key === key ? result.status : undefined,
+    data,
+    loading: Boolean(active && result.key !== key),
+    current,
+    stale: data !== undefined && !current,
+    error: active && result.key === key ? result.error : undefined,
+    status: active && result.key === key ? result.status : undefined,
     reload: () => setRevision(value => value + 1),
   }
 }
@@ -62,13 +66,15 @@ export function Button({ tone = 'secondary', className = '', type = 'button', ..
 type InputProps = {
   label: string; value: string; onChange: (value: string) => void
   help?: string; error?: string; required?: boolean; maxLength?: number; placeholder?: string
-  disabled?: boolean; name?: string
+  disabled?: boolean; name?: string; reserveErrorSpace?: boolean
 }
 
-function Field({ id, label, help, error, children }: { id: string; label: string; help?: string; error?: string; children: ReactNode }) {
+function Field({ id, label, help, error, reserveErrorSpace = true, children }: { id: string; label: string; help?: string; error?: string; reserveErrorSpace?: boolean; children: ReactNode }) {
   return <div className="op-field"><label htmlFor={id}>{label}</label>{children}
     {help && <small id={id + '-help'}>{help}</small>}
-    {error && <small className="op-error" id={id + '-error'}>{error}</small>}
+    {reserveErrorSpace
+      ? <small className="op-field-error op-error" id={id + '-error'} aria-hidden={!error}>{error || '\u00a0'}</small>
+      : error && <small className="op-field-error op-error" id={id + '-error'}>{error}</small>}
   </div>
 }
 
@@ -76,17 +82,17 @@ function describedBy(id: string, help?: string, error?: string) {
   return [help && id + '-help', error && id + '-error'].filter(Boolean).join(' ') || undefined
 }
 
-export function TextInput({ label, value, onChange, help, error, ...props }: InputProps & { type?: 'text' | 'search' }) {
+export function TextInput({ label, value, onChange, help, error, reserveErrorSpace, ...props }: InputProps & { type?: 'text' | 'search' }) {
   const id = useId()
   const [visited, setVisited] = useState(false)
   const hint = error || (visited && props.required && !value ? 'Preencha este campo.' : undefined)
-  return <Field id={id} label={label} help={help} error={hint}><input
+  return <Field id={id} label={label} help={help} error={hint} reserveErrorSpace={reserveErrorSpace}><input
     {...props} id={id} value={value} aria-invalid={Boolean(hint)} onInvalid={() => setVisited(true)}
     aria-describedby={describedBy(id, help, hint)} onChange={event => onChange(event.currentTarget.value)} /></Field>
 }
 
 export function SearchInput(props: InputProps) {
-  return <TextInput type="search" maxLength={180} {...props} />
+  return <TextInput type="search" maxLength={180} {...props} reserveErrorSpace={false} />
 }
 
 export function SkuInput(props: InputProps) {
@@ -132,7 +138,7 @@ function NumericInput({ kind, label, value, onChange, help, error, scale = 6, ma
     || undefined
   const formatted = normalized == null ? value : kind === 'currency'
     ? money(normalized).replace(/^R\$\s*/, '')
-    : formatInput(kind === 'percentage' ? trimDecimalZeros(normalized) : normalized, 0)
+    : formatInput(kind === 'percentage' || kind === 'quantity' ? trimDecimalZeros(normalized) : normalized, 0)
   const invalidValue = Boolean(value && normalized == null)
   useEffect(() => {
     input.current?.setCustomValidity(invalidValue ? 'Confira o valor informado.' : '')
@@ -156,7 +162,7 @@ function NumericInput({ kind, label, value, onChange, help, error, scale = 6, ma
           change('')
         } else {
           clearedZero.current = false
-          const focusedValue = normalized && kind === 'percentage' ? trimDecimalZeros(normalized) : normalized
+          const focusedValue = normalized && (kind === 'percentage' || kind === 'quantity') ? trimDecimalZeros(normalized) : normalized
           setEditing(focusedValue?.replace('.', ',') ?? value)
         }
       }}
@@ -275,10 +281,18 @@ export function Pager({ page, onChange }: { page: Page<unknown>; onChange: (page
       <Button tone="tertiary" className="op-icon" aria-label="Próxima página" disabled={!page.has_next} onClick={() => onChange(page.page + 1)}><ChevronRight size={18} /></Button></div></nav>
 }
 
-export function Status({ loading, error, retry, message, loadingMessage }: { loading?: boolean; error?: string; retry?: () => void; message?: string; loadingMessage?: string }) {
-  if (error) return <div className="op-notice op-error" role="alert">{error}{retry && <Button onClick={retry}>Tentar novamente</Button>}</div>
-  if (loading) return <p className="op-loading" role="status">{loadingMessage || message || 'Carregando...'}</p>
+export function Status({ loading, error, retry, message, loadingMessage, stale, staleMessage }: {
+  loading?: boolean; error?: string; retry?: () => void; message?: string; loadingMessage?: string
+  stale?: boolean; staleMessage?: string
+}) {
+  if (error) return <div className="op-notice op-error" role="alert">{error}{stale && <small role="status">{staleMessage || 'Os dados anteriores permanecem visíveis.'}</small>}{retry && <Button onClick={retry}>Tentar novamente</Button>}</div>
+  if (stale) return <p className="op-result-stale" role="status">{staleMessage || 'Atualizando; os últimos dados carregados permanecem visíveis.'}</p>
+  if (loading) return <p className="op-loading" role="status"><LoadingSpinner />{loadingMessage || message || 'Carregando...'}</p>
   return message ? <p role="status">{message}</p> : null
+}
+
+export function LoadingSpinner() {
+  return <LoaderCircle className="op-loading-spinner" size={20} strokeWidth={2.5} aria-hidden="true" />
 }
 
 type LayerProps = { title: string; children: ReactNode; onClose: () => void; dirty?: boolean; busy?: boolean }

@@ -45,13 +45,15 @@ export function ProductList() {
     <header className="op-heading"><div><h1>Meus produtos</h1><p>Cadastre seus produtos e organize os custos de cada um.</p></div>
       {admin && <Link className="op-button op-primary" to={listPath + '/novo'}><Plus size={16} aria-hidden="true" />Novo produto</Link>}
     </header>
-    <div className="op-stack">
+    <div className="op-stack" aria-busy={Boolean(list.loading || list.stale)}>
       <form className="op-search" onSubmit={list.onSubmit}>
         <SearchInput label="Buscar produtos" placeholder="Buscar por nome ou código..." value={list.input} onChange={list.setInput} />
         <Button type="submit">Buscar</Button>
         <label className="op-inline-check"><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} /> Mostrar desativados</label>
       </form>
-      <Status loading={list.loading} loadingMessage="Carregando produtos..." error={list.error} retry={list.reload} />
+      <Status loading={Boolean(list.loading && !list.stale)} loadingMessage="Carregando produtos..." error={list.error}
+        retry={list.reload} stale={list.stale}
+        staleMessage="A lista anterior permanece visível enquanto os produtos são atualizados." />
       {message && <Status message={message} />}
       {list.data && <>{list.data.items.length ? <div className="op-table-wrap"><table className="op-table">
         <thead><tr><th scope="col">Produto</th><th scope="col">Situação</th><th scope="col">Custo unitário</th>
@@ -63,10 +65,11 @@ export function ProductList() {
             {admin && !row.archived_at && <Link className="op-button op-table-action" to={listPath + '/' + row.id}><Pencil size={14} aria-hidden="true" />Editar</Link>}
             {!row.archived_at && <Link className="op-button op-table-action" to={'/operacao/precificacao?produto=' + row.id}><Calculator size={14} aria-hidden="true" />Simular</Link>}
             {admin && <ProductRowActions row={row} onAction={kind => setAction({ row, kind })} />}
-          </div></td>
+      </div></td>
         </tr>)}</tbody>
-      </table></div> : <p className="op-panel">{list.search ? 'Não encontramos produtos com esse nome ou código.'
-        : archived ? 'Nenhum produto desativado.' : 'Você ainda não cadastrou nenhum produto.'}</p>}
+      </table></div> : <p className="op-panel">{list.stale ? 'Atualizando a lista de produtos...'
+        : list.search ? 'Não encontramos produtos com esse nome ou código.'
+          : archived ? 'Nenhum produto desativado.' : 'Você ainda não cadastrou nenhum produto.'}</p>}
         <Pager page={list.data} onChange={list.onChange} /></>}
     </div>
     {action && <Dialog title={action.kind === 'delete' ? 'Excluir produto' : action.kind === 'archive' ? 'Desativar produto' : 'Reativar produto'}
@@ -116,6 +119,8 @@ type StageRow = { item: OperationalStage; quantity: string }
 type Draft = { name: string; sku: string; description: string; rule: Rule | null; materials: MaterialRow[]; stages: StageRow[] }
 
 type ProductPreview = {
+  material_cost: string
+  production_cost: string
   total_cost: string | null
   reference_price: string | null
   estimated_gain: string | null
@@ -205,10 +210,11 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
   const debouncedBody = useDebounced(previewBody)
   const activeBody = economy && !editingPreview ? manualPreview : debouncedBody
   const shouldPreview = step > 0 || editing
-  const query = useQuery<ProductPreview>(shouldPreview && activeBody && previewBody ? '/operational/products/preview' : null, activeBody)
-  const pending = shouldPreview && previewBody !== undefined && activeBody !== previewBody
+  const query = useQuery<ProductPreview>('/operational/products/preview', activeBody, Boolean(shouldPreview && activeBody && previewBody))
+  const pending = Boolean(shouldPreview && (previewBody === undefined || activeBody !== previewBody))
   const preview = query.current && !pending ? query.data : undefined
-  const displayed = preview ?? (previewBody ? query.data : undefined)
+  const displayed = query.data
+  const previewStale = Boolean(displayed && shouldPreview && !preview)
   const errors = { ...form.fields, ...validation }
 
   function changeStep(next: number) {
@@ -300,6 +306,7 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
   const materialAmount = (id: string) => preview?.materials.find(row => row.material_id === id)?.cost
   const stageAmount = (id: string) => preview?.production_stages.find(row => row.production_stage_id === id)?.cost
   const selectedStrategy = draft.rule ? strategyDescription(draft.rule) : undefined
+  const previewLoss = Boolean(step >= 3 && preview?.estimated_gain?.startsWith('-'))
   const dirty = JSON.stringify(initial) !== JSON.stringify(draft) || discount !== simulation.referenceDiscount
 
   return <>
@@ -395,8 +402,8 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
               help="Usado para simular a promoção. O preço de referência é calculado pela regra de preço." />
           </>}
           {step === 4 && <>
-            <dl className="op-metrics"><div><dt>Nome do produto</dt><dd>{draft.name}</dd></div>
-              {draft.sku && <div><dt>Código ou SKU</dt><dd>{draft.sku}</dd></div>}
+            <dl className="op-metrics"><div><dt>Nome do produto</dt><dd>{draft.name || 'Não informado'}</dd></div>
+              <div><dt>Código ou SKU</dt><dd>{draft.sku || 'Não informado'}</dd></div>
               <div><dt>Regra de preço</dt><dd>{draft.rule?.name ?? 'Sem regra'}</dd></div></dl>
             <h3>Materiais utilizados</h3>
             {draft.materials.length ? <ul className="op-review-list">{draft.materials.map(row => <li key={row.item.id}>
@@ -408,6 +415,11 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
               <strong>{row.item.name}</strong><span className="op-review-detail"><span>{decimal(row.quantity)}</span>
                 <strong className="op-money-value">{money(stageAmount(row.item.id))}</strong></span>
             </li>)}</ul> : <p>Nenhuma etapa de produção.</p>}
+            <dl className="op-metrics op-review-totals">
+              <div><dt>Subtotal de materiais</dt><dd>{displayed ? money(displayed.material_cost) : '—'}</dd></div>
+              <div><dt>Subtotal de produção</dt><dd>{displayed ? money(displayed.production_cost) : '—'}</dd></div>
+              <div><dt>Custo total do produto</dt><dd>{displayed?.total_cost != null ? money(displayed.total_cost) : '—'}</dd></div>
+            </dl>
           </>}
         </form>
         <div id="material-picker" hidden={picker !== 'material'}>
@@ -427,17 +439,26 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
           onPick={chooseRule} onCancel={() => setPicker(undefined)}
           describe={row => row.is_default ? 'Regra padrão' : strategyName(row.strategy_key)} />}
       </div>
-      <aside className="op-panel op-stack op-wizard-summary" aria-label="Resumo de custos">
-        <div className="op-cost-summary"><h2>Custo do produto</h2><strong className="op-total">{money(displayed?.total_cost)}</strong></div>
-        {displayed && !preview && <p className="op-muted">Último cálculo concluído.</p>}
-        {step >= 3 && <><dl className="op-metrics"><div><dt>Preço de referência</dt><dd>{money(displayed?.reference_price)}</dd></div>
-          <div><dt>Preço com desconto</dt><dd>{money(displayed?.effective_price)}</dd></div>
-          <div><dt>Ganho estimado por unidade</dt><dd>{money(displayed?.estimated_gain)}</dd></div></dl>
-          {preview?.estimated_gain?.startsWith('-') && <p className="op-error">Com esse preço, você terá prejuízo por unidade vendida, considerando os custos e taxas informados.</p>}
-        </>}
-        <Status loading={query.loading} loadingMessage="Calculando preços..." error={query.error} retry={query.reload} />
-        {economy && step > 0 && previewBody && <><Button onClick={() => setManualPreview(previewBody)}>Calcular</Button>
-          {pending && manualPreview && <p className="op-warning">Você alterou alguns valores. Calcule novamente para atualizar o resultado.</p>}</>}
+      <aside className="op-panel op-stack op-wizard-summary" aria-label="Resumo de custos" aria-busy={Boolean(query.loading || previewStale)}>
+        <div className="op-cost-summary"><h2>Custo do produto</h2><strong className="op-total">{displayed?.total_cost != null ? money(displayed.total_cost) : '—'}</strong></div>
+        <dl className="op-metrics op-cost-breakdown">
+          <div><dt>Materiais</dt><dd>{displayed ? money(displayed.material_cost) : '—'}</dd></div>
+          <div><dt>Produção</dt><dd>{displayed ? money(displayed.production_cost) : '—'}</dd></div>
+        </dl>
+        <dl className="op-metrics"><div><dt>Preço de referência</dt><dd>{displayed?.reference_price != null ? money(displayed.reference_price) : '—'}</dd></div>
+          <div><dt>Preço com desconto</dt><dd>{displayed?.effective_price != null ? money(displayed.effective_price) : '—'}</dd></div>
+          <div><dt>Ganho estimado por unidade</dt><dd className={displayed?.estimated_gain?.startsWith('-') ? 'op-loss' : undefined}>{displayed?.estimated_gain != null ? money(displayed.estimated_gain) : '—'}</dd></div></dl>
+        <p className="op-error op-wizard-loss" aria-live="polite" aria-hidden={!previewLoss}>
+          {previewLoss
+            ? 'Com esse preço, você terá prejuízo por unidade vendida, considerando os custos e taxas informados.' : '\u00a0'}
+        </p>
+        <div className="op-wizard-status-slot">
+          <Status loading={Boolean(query.loading && !previewStale)} loadingMessage="Calculando..." error={query.error} retry={query.reload}
+            stale={previewStale} staleMessage={pending && economy && manualPreview !== activeBody
+              ? 'Você alterou alguns valores. Calcule novamente para atualizar o resultado.'
+              : 'O resultado anterior não corresponde aos valores atuais.'} />
+        </div>
+        {economy && step > 0 && previewBody && <Button onClick={() => setManualPreview(previewBody)}>Calcular</Button>}
         {step >= 3 && preview?.reason && <p className="op-notice" role="status">{preview.reason === 'Perfil de taxas do TikTok Shop não configurado.'
           ? 'Configure as taxas da sua loja para calcular o preço deste produto.' : preview.reason}</p>}
       </aside>

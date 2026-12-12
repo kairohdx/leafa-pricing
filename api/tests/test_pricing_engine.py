@@ -60,7 +60,7 @@ def test_invalid_parameters(strategy, params):
 @pytest.mark.parametrize("cost,policy,expected", [
     ("47.32", "none", "47.32"), ("47.321", "none", "47.33"),
     ("47.32", "integer", "48.00"), ("48", "integer", "48.00"),
-    ("47.32", "ending_90", "47.90"), ("47.95", "ending_90", "48.90"),
+    ("47.32", "ending_90", "47.90"), ("47.95", "ending_90", "47.95"),
     ("47.90", "ending_90", "47.90"), ("47.32", "ending_99", "47.99"),
     ("47.991", "ending_99", "48.99"), ("47.99", "ending_99", "47.99"),
 ])
@@ -217,7 +217,7 @@ def test_fixed_gain_preview_persistence_versioning_and_sales_snapshot(catalog):
     assert preview.json()["suggested_price"] == "20.56"
     assert preview.json()["details"]["target_gain"] == "2.50"
 
-    _, _, product, _ = setup_product(client, admin)
+    material, _, product, _ = setup_product(client, admin)
     rule = client.post("/pricing-rules", headers=admin, json={
         "name": "Ganho fixo", "strategy_key": "fixed_gain", "parameters": {"gain": "4.50"},
     })
@@ -237,6 +237,13 @@ def test_fixed_gain_preview_persistence_versioning_and_sales_snapshot(catalog):
     assert updated.status_code == 200, updated.text
     assert updated.json()["version"] == 2
     assert updated.json()["parameters"]["gain"] == "6.00"
+    assert client.patch(f"/materials/{material['id']}", headers=admin, json={"purchase_cost": "100.00"}).status_code == 200
+    changed_profile = client.patch(f"/marketplace-fee-profiles/{profile.json()['id']}", headers=admin, json={
+        "bands": [{"minimum_price": "0", "maximum_price": "50", "commission_percent": "20", "fixed_fee": "8"},
+                  {"minimum_price": "50", "maximum_price": None, "commission_percent": "12", "fixed_fee": "10"}],
+    })
+    assert changed_profile.status_code == 200, changed_profile.text
+    assert client.get(f"/sales/{created['id']}", headers=admin).json()["pricing_snapshot"] == snapshot
     historical = client.patch(f"/sales/{created['id']}", headers=admin, json={"description": "Histórico"}).json()
     assert historical["pricing_snapshot"] == snapshot
 

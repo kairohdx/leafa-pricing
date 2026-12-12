@@ -5,7 +5,7 @@ import { configurationErrors } from '../pages/trading/PricingCalculator'
 import type { RuleConfiguration } from '../pages/trading/types'
 import { discountSteps, usePreferences } from './preferences'
 import { RuleFields } from './RuleEditor'
-import { Button, CopyPrice, CurrencyInput, Pager, PercentageInput, SearchInput, SelectInput, Status, canonicalDecimal, decimal, money, useDebounced, useQuery, type Page } from './ui'
+import { Button, CopyPrice, CurrencyInput, LoadingSpinner, Pager, PercentageInput, SearchInput, SelectInput, Status, canonicalDecimal, decimal, money, useDebounced, useQuery, type Page } from './ui'
 import { comparisons, hasAmount, sameDiscount, type AppliedScenario, type Expense, type FeeProfile, type Group, type PreviewItem, type Settlement } from './simulation'
 import './pricing.css'
 
@@ -16,7 +16,14 @@ const pendingMessage = 'Você alterou alguns valores. Calcule novamente para atu
 const loss = 'Com esse preço, você terá prejuízo por unidade vendida, considerando os custos e taxas informados.'
 const gainHelp = 'Valor estimado após descontar o custo do produto e as taxas e despesas consideradas nesta simulação.'
 const percent = (value: string) => canonicalDecimal(value, { scale: 6, max: '100', allowZero: true })
-const percentage = (value: string) => decimal(value) + '%'
+function percentage(value: string) {
+  const normalized = canonicalDecimal(value, { scale: 12, max: '92233720368547758.07', allowZero: true })
+  if (normalized == null) return decimal(value) + '%'
+  const [whole, fraction = ''] = normalized.split('.')
+  const hundredths = BigInt(whole) * 100n + BigInt((fraction + '00').slice(0, 2)) + ((fraction[2] ?? '0') >= '5' ? 1n : 0n)
+  const cents = (hundredths % 100n).toString().padStart(2, '0').replace(/0+$/, '')
+  return decimal((hundredths / 100n).toString() + (cents ? '.' + cents : '')) + '%'
+}
 function hasExtendedPrecision(value: string) {
   const fraction = value.split('.')[1] || ''
   return /[1-9]/.test(fraction.slice(2))
@@ -31,6 +38,7 @@ type GroupPage = Page<Group> & { total_products: number; marketplace_profile_id:
 type Preview = { items: PreviewItem[]; marketplace_profile_id: string | null }
 
 function Gain({ value }: { value: string | null }) {
+  if (value == null) return <span>—</span>
   const nonzero = value && hasAmount(value)
   const negative = nonzero && value.startsWith('-')
   return <span className={negative ? 'op-loss' : nonzero ? 'op-profit' : undefined}>
@@ -111,16 +119,16 @@ function GroupDetails({ group, applied, expenses, stale }: { group: Group; appli
     conditional_scenarios: comparing ? scenarios : [],
   }) : undefined
   const path = '/operational/pricing/groups/' + encodeURIComponent(group.group_id)
-  const preview = useQuery<Preview>(body ? path + '/preview' : null, body)
+  const preview = useQuery<Preview>(path + '/preview', body, Boolean(body))
   const groupChanged = preview.status === 404
   useEffect(() => { if (groupChanged && !economy) stale() }, [groupChanged, economy, stale])
-  const item = !preview.loading && !preview.error ? preview.data?.items[0] : undefined
+  const item = preview.data?.items[0]
   const selected = item?.scenarios.find(row => sameDiscount(row.discount_percent, detailDiscount || applied.discount))
   const compareRow = item?.scenarios[0]
   const selectedScenario = detailScenario === 'normal' ? compareRow : compareRow?.conditional_scenarios.find(row => row.name === detailScenario)
   const isApplied = (scenario: Expense[]) => scenario.length === applied.expenses.length
     && scenario.every(expense => applied.expenses.some(active => active.name === expense.name))
-  return <div className="op-group-details">
+  return <div className="op-group-details" aria-busy={Boolean(preview.loading || preview.stale)}>
     <div className="op-actions op-group-controls">
       <div className="op-tabs" aria-label="Detalhes do cálculo">
         <button type="button" aria-pressed={!comparing} onClick={() => setTab('discounts')}>Descontos</button>
@@ -131,7 +139,8 @@ function GroupDetails({ group, applied, expenses, stale }: { group: Group; appli
       </Link>
     </div>
     {!comparing && !discounts && <p className="op-notice">Ajuste o intervalo em <Link to="/operacao/configuracoes?aba=simulacoes">Configurações</Link> para mostrar até 50 descontos.</p>}
-    <Status loading={Boolean(body && preview.loading)} error={preview.error} retry={preview.status === 404 ? stale : preview.reload} loadingMessage="Calculando preços..." />
+    <Status loading={Boolean(body && preview.loading && !preview.stale)} error={preview.error} retry={preview.status === 404 ? stale : preview.reload}
+      stale={preview.stale} staleMessage="O resultado anterior não corresponde aos parâmetros atuais." loadingMessage="Calculando cenários..." />
     {item && !item.scenarios.length && <p className="op-notice">{item.reason || group.reason || (!preview.data?.marketplace_profile_id ? withoutFees : !group.pricing_rule_id ? withoutRule : unavailable)}
       {!preview.data?.marketplace_profile_id && <> <Link to="/operacao/configuracoes?aba=taxas">Configurar taxas de venda</Link></>}</p>}
     {comparing && compareRow && <>
@@ -259,14 +268,15 @@ function ProductsPricing({ profile }: { profile?: FeeProfile }) {
       {profile && <p className="op-muted">As taxas obrigatórias já estão incluídas nos cálculos.</p>}
       {economy && draft !== JSON.stringify(manual) && <p className="op-notice" role="status">{pendingMessage}</p>}
     </section>
-    <div className="op-group-heading"><span>{totals}</span>
+    <div className="op-group-heading" aria-busy={Boolean(waiting || result.stale)}><span>{totals}</span>
       {economy && <Button tone="secondary" onClick={result.reload}>Atualizar</Button>}
     </div>
-    <Status loading={result.loading} error={result.error} retry={result.reload} loadingMessage="Calculando preços..." />
+    <Status loading={Boolean(result.loading && !result.stale)} error={result.error} retry={result.reload} stale={Boolean(result.stale || (waiting && pageData))}
+      staleMessage="A lista abaixo mostra os últimos dados carregados enquanto a atualização não termina." loadingMessage="Calculando preços..." />
     {groupMessage && <Status message={groupMessage} />}
     {pageData && !pageData.marketplace_profile_id && <p className="op-notice">{withoutFees} <Link to="/operacao/configuracoes?aba=taxas">Taxas de venda</Link></p>}
     {pageData && !pageData.items.length && <p className="op-panel">{shown.search ? 'Não encontramos produtos com esse nome ou código.' : 'Você ainda não cadastrou nenhum produto.'}</p>}
-    {pageData && <div className="op-groups" aria-busy={result.loading}>
+    {pageData && <div className="op-groups" aria-busy={Boolean(waiting || result.stale)}>
       {pageData.items.map(group => {
         const open = selected === group.group_id
         return <article className="op-group" key={group.group_id}>
@@ -323,8 +333,9 @@ function ProductPicker({ onPick }: { onPick: (product: ProductChoice) => void })
       <SearchInput label="Buscar produto ou SKU" value={search} onChange={value => { setSearch(value); if (!economy) setPage(1) }} />
       <Button tone="secondary" type="submit">Buscar</Button>
     </form>
-    <Status loading={query !== undefined && result.loading} error={result.error} retry={result.reload} loadingMessage="Carregando produtos..." />
-    {result.data && <><div className="op-picker-options">{result.data.items.map(product =>
+    <Status loading={Boolean(query !== undefined && result.loading && !result.stale)} error={result.error} retry={result.reload} stale={result.stale}
+      staleMessage="Resultados da busca anterior enquanto a atualização termina." loadingMessage="Carregando produtos..." />
+    {result.data && <><div className="op-picker-options" aria-busy={Boolean(result.stale || result.loading)}>{result.data.items.map(product =>
       <Button key={product.id} tone="secondary" onClick={() => onPick(product)}>{product.name}{product.sku ? ' · ' + product.sku : ''}</Button>)}</div>
       {!result.data.items.length && <p>Não encontramos produtos com esse nome ou código.</p>}
       <Pager page={result.data} onChange={setPage} /></>}
@@ -339,6 +350,46 @@ type CustomPricingDraft = {
   names: string[]
   override: boolean
   rule: RuleConfiguration
+}
+
+type ResultStateKind = 'updated' | 'loading' | 'incomplete' | 'stale' | 'error' | 'ready'
+function ResultState({ state, message, retry }: { state: ResultStateKind; message: string; retry?: () => void }) {
+  return <div className={'op-result-state op-result-state-' + state} role={state === 'error' ? 'alert' : 'status'}
+    aria-live={state === 'error' ? 'assertive' : 'polite'} aria-atomic="true" aria-busy={state === 'loading'}>
+    {state === 'loading' && <LoadingSpinner />}
+    <span>{message}</span>
+    {state === 'error' && retry && <Button tone="tertiary" className="op-result-retry" onClick={retry}>Tentar novamente</Button>}
+  </div>
+}
+
+function CustomPricingPending({ loading, error, retry }: { loading: boolean; error?: string; retry: () => void }) {
+  const state: ResultStateKind = error ? 'error' : loading ? 'loading' : 'ready'
+  const message = error || (loading ? 'Carregando produto...' : 'Aguardando seleção de produto.')
+  return <>
+    <section className="op-panel op-custom-summary" aria-label="Resumo do produto" aria-busy={loading}>
+      <div><h2>Produto selecionado</h2><p>As informações do produto serão exibidas após o carregamento.</p></div>
+      <dl><div><dt>SKU</dt><dd>—</dd></div><div><dt>Custo do produto</dt><dd>—</dd></div>
+        <div><dt>Preço de referência</dt><dd>—</dd></div></dl>
+    </section>
+    <div className="op-custom-layout">
+      <section className="op-panel op-custom-form" aria-busy={loading}>
+        <h2>Parâmetros da simulação</h2>
+      </section>
+      <section className="op-panel op-custom-result" aria-label="Resultado da simulação" aria-busy={loading}>
+        <h2>Resultado da simulação</h2>
+        <ResultState state={state} message={message} retry={retry} />
+        <dl className="op-result-primary">
+          <div><dt>Ganho estimado por unidade</dt><dd className="op-result-highlight">—</dd></div>
+          <div><dt>Preço anunciado</dt><dd className="op-result-highlight">—</dd></div>
+          <div><dt>Preço após desconto</dt><dd className="op-result-highlight">—</dd></div>
+          <div><dt>Preço mínimo para anunciar</dt><dd className="op-result-highlight">—</dd></div>
+        </dl>
+        <dl className="op-result-details">
+          <div><dt>Taxas e despesas da venda</dt><dd>—</dd></div><div><dt>Desconto aplicado</dt><dd>—</dd></div>
+        </dl>
+      </section>
+    </div>
+  </>
 }
 
 function CustomPricing({ product, profile, onChooseAnother }: {
@@ -375,19 +426,34 @@ function CustomPricing({ product, profile, onChooseAnother }: {
   }) : ''
   const automatic = useDebounced(request)
   const applied = valid ? economy ? explicit : automatic || explicit : ''
-  const result = useQuery<Preview>(applied ? '/catalog-simulation/preview' : null, applied || undefined)
-  const item = applied && result.current ? result.data?.items[0] : undefined
+  const result = useQuery<Preview>('/catalog-simulation/preview', applied || undefined, Boolean(applied))
+  const item = result.data?.items[0]
+  const stale = Boolean(item && (result.stale || applied !== request))
   const settlement = item?.scenarios[0]
   const rule = useQuery<{name: string; archived_at: string | null}>(product.pricing_rule_id ? '/pricing-rules/' + product.pricing_rule_id : null)
   const gain = settlement?.gain_after_all_conditional_expenses
+  const resultState: ResultStateKind = result.error ? 'error' : !valid ? 'incomplete'
+    : result.loading ? 'loading' : stale ? 'stale' : economy && !applied ? 'ready' : item ? 'updated' : 'ready'
+  const resultMessage = result.error || (resultState === 'incomplete'
+    ? item ? 'Os parâmetros atuais estão incompletos. O resultado anterior não corresponde a eles.' : 'Parâmetros incompletos. Informe valores válidos para calcular.'
+    : resultState === 'loading' ? 'Atualizando resultado...'
+    : resultState === 'stale' ? economy ? pendingMessage : 'Os parâmetros foram alterados. O resultado anterior está desatualizado.'
+    : resultState === 'updated' ? 'Resultado atualizado.'
+    : economy && !applied ? 'Pronto para calcular.' : 'Aguardando cálculo.')
   const gainMessage = gain?.startsWith('-') && hasAmount(gain) ? loss : settlement?.meets_target != null
     ? settlement.meets_target ? 'Esse preço alcança o ganho desejado considerando os custos e taxas informados.'
       : 'Esse preço cobre os custos considerados, mas não alcança o ganho desejado.'
     : gain && !hasAmount(gain) ? 'A venda cobre os custos e taxas considerados, sem ganho.' : undefined
 
   return <>
+    <section className="op-panel op-custom-summary" aria-label="Resumo do produto">
+      <div><h2>{product.name}</h2><p>{product.sku ? 'SKU · ' + product.sku : 'Sem SKU informado'}</p></div>
+      <dl><div><dt>Custo do produto</dt><dd>{item?.costs?.total_cost != null ? money(item.costs.total_cost) : '—'}</dd></div>
+        <div><dt>Preço de referência</dt><dd>{item?.reference_price != null ? money(item.reference_price) : '—'}</dd></div></dl>
+    </section>
+    <div className="op-custom-layout">
     <form className="op-panel op-custom-form" onSubmit={event => { event.preventDefault(); if (request) { setExplicit(request); if (request === applied) result.reload() } }}>
-      <div className="op-custom-form-heading"><h2>{product.name}</h2>
+      <div className="op-custom-form-heading"><h2>Parâmetros da simulação</h2>
         <Button tone="tertiary" className="op-compact-action" onClick={onChooseAnother}>
           <Search size={14} aria-hidden="true" />Escolher outro produto
         </Button>
@@ -410,32 +476,34 @@ function CustomPricing({ product, profile, onChooseAnother }: {
       <div className="op-actions"><Button tone="primary" type="submit" disabled={!valid}>Calcular</Button>
         <Button tone="secondary" onClick={() => { setDraft(empty); setExplicit('') }}>Restaurar valores</Button></div>
     </form>
-    {economy && applied !== request && <p className="op-notice" role="status">{pendingMessage}</p>}
-    <Status loading={Boolean(applied && result.loading)} error={result.error} retry={result.reload} loadingMessage="Calculando preços..." />
-    {item && <section className="op-panel op-custom-result" aria-label="Resultado da simulação">
+    <section className="op-panel op-custom-result" aria-label="Resultado da simulação" aria-busy={Boolean(result.loading)}>
       <h2>Resultado da simulação</h2>
+      <ResultState state={resultState} message={resultMessage} retry={result.reload} />
       <dl className="op-result-primary">
         <div><dt>Ganho estimado por unidade</dt><dd className="op-result-highlight"><Gain value={gain ?? null} /></dd></div>
-        <div><dt>Preço mínimo para anunciar</dt><dd className="op-result-highlight">{item.recommendation?.announced_price
+        <div><dt>Preço anunciado</dt><dd className="op-result-highlight">{item?.announced_price_used != null
+          ? <>{money(item.announced_price_used)}{item.announced_price_used !== item.reference_price && <CopyPrice value={item.announced_price_used} />}</>
+          : '—'}</dd></div>
+        <div><dt>Preço após desconto</dt><dd className="op-result-highlight">{settlement?.effective_price != null ? money(settlement.effective_price) : '—'}</dd></div>
+        <div><dt>Preço mínimo para anunciar</dt><dd className="op-result-highlight">{item?.recommendation?.announced_price
           ? <>{money(item.recommendation.announced_price)}<CopyPrice value={item.recommendation.announced_price} /></>
-          : item.recommendation ? 'Nenhum preço viável' : 'Não calculado'}</dd></div>
+          : item?.recommendation ? 'Nenhum preço viável' : item ? 'Não calculado' : '—'}</dd></div>
       </dl>
       {gainMessage && <p className="op-result-status">{gainMessage}</p>}
-      {!settlement && <p className="op-notice op-result-status" role="status">{item.reason
+      {item && !settlement && <p className="op-notice op-result-status" role="status">{item.reason
         || (!result.data?.marketplace_profile_id ? withoutFees
           : !product.pricing_rule_id && !item.announced_price_used ? withoutRule : unavailable)}</p>}
-      {!settlement && !result.data?.marketplace_profile_id && <Link to="/operacao/configuracoes?aba=taxas">Configurar taxas de venda</Link>}
+      {item && !settlement && !result.data?.marketplace_profile_id && <Link to="/operacao/configuracoes?aba=taxas">Configurar taxas de venda</Link>}
       <dl className="op-result-details">
-        <div><dt>Custo do produto</dt><dd>{money(item.costs?.total_cost)}</dd></div>
-        <div><dt>Preço de referência</dt><dd>{money(item.reference_price)}{item.reference_price && <CopyPrice value={item.reference_price} />}</dd></div>
-        <div><dt>Preço anunciado</dt><dd>{money(item.announced_price_used)}</dd></div>
-        <div><dt>Preço com desconto{settlement && ' de ' + percentage(settlement.discount_percent)}</dt><dd>{money(settlement?.effective_price)}</dd></div>
-        {item.recommendation?.promotion && <div><dt>Ganho estimado com o preço mínimo</dt><dd><Gain value={item.recommendation.promotion.gain_after_all_conditional_expenses} /></dd></div>}
+        <div><dt>Taxas e despesas da venda</dt><dd>{settlement ? money(settlement.total_fees_with_conditional_expenses ?? settlement.total_fees) : '—'}</dd></div>
+        <div><dt>Desconto aplicado</dt><dd>{settlement ? percentage(settlement.discount_percent) : '—'}</dd></div>
+        {item?.recommendation?.promotion && <div><dt>Ganho estimado com o preço mínimo</dt><dd><Gain value={item.recommendation.promotion.gain_after_all_conditional_expenses} /></dd></div>}
       </dl>
-      {settlement && <SettlementDetails settlement={settlement} totalCost={item.costs?.total_cost} showGainHelp={false} />}
-      {item.recommendation?.promotion && <SettlementDetails settlement={item.recommendation.promotion} title="Entender o cálculo do preço mínimo" showGainHelp={false} />}
-      <DiscountLimits item={item} />
-    </section>}
+      {settlement && <SettlementDetails settlement={settlement} totalCost={item?.costs?.total_cost} showGainHelp={false} />}
+      {item?.recommendation?.promotion && <SettlementDetails settlement={item.recommendation.promotion} title="Entender o cálculo do preço mínimo" totalCost={item.costs?.total_cost} showGainHelp={false} />}
+      {item && <DiscountLimits item={item} />}
+    </section>
+    </div>
   </>
 }
 
@@ -454,9 +522,10 @@ export function Pricing() {
     <Status error={profile.error} retry={profile.reload} />
     {custom ? <>
       <p className="op-muted">Use o preço de referência como ponto de partida ou informe o preço anunciado.</p>
-      {productId && <Status loading={product.loading} error={product.error} retry={product.reload} loadingMessage="Carregando produtos..." />}
-      {product.data && productId ? <CustomPricing key={productId} product={product.data} profile={profile.data?.[0]}
-        onChooseAnother={() => setParams({ aba: 'personalizada' })} />
+      {productId
+        ? product.data ? <CustomPricing key={productId} product={product.data} profile={profile.data?.[0]}
+          onChooseAnother={() => setParams({ aba: 'personalizada' })} />
+          : <CustomPricingPending loading={product.loading} error={product.error} retry={product.reload} />
         : <ProductPicker onPick={choice => setParams({ produto: choice.id })} />}
     </> : <ProductsPricing profile={profile.data?.[0]} />}
   </div>

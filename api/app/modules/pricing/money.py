@@ -77,12 +77,11 @@ def commercial_round(value: Decimal, policy: str) -> Decimal:
             rounding=ROUND_CEILING,
         ).quantize(Decimal("0.01"))
 
-    ending = (
-        Decimal("0.90")
-        if policy == "ending_90"
-        else Decimal("0.99")
-    )
+    if policy not in ("ending_90", "ending_99"):
+        raise ValueError("Arredondamento inválido.")
 
-    candidate = value // 1 + ending
-
-    return candidate if candidate >= value else candidate + 1
+    minimum = value.quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+    whole = minimum // 1
+    cents = minimum - whole
+    ending = Decimal("0.90") if policy == "ending_90" else Decimal("0.99")
+    return whole + ending if cents < ending else minimum

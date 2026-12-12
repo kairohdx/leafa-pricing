@@ -243,8 +243,12 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
                     base_cost,
                     profile,
                 )
-                goal = ((request.target_gain.kind, request.target_gain.value) if request.target_gain
-                        else rule_goal if request.use_rule_target else None)
+                if request.target_gain is not None:
+                    goal = (request.target_gain.kind, request.target_gain.value)
+                elif request.pricing_override is not None or request.use_rule_target:
+                    goal = rule_goal
+                else:
+                    goal = None
                 if goal is not None:
                     target_amount = PricingEngine.target_gain(base_cost, *goal)
                 for discount in request.discounts:
@@ -258,7 +262,9 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
                     base_result = serialize_simulation_result(simulation)
                     base_result["price_source"] = price_source
                     base_result["meets_target"] = (
-                        simulation.settlement.gain_after_all_conditional_expenses
+                        PricingEngine.exact_gain_after_expenses(
+                            base_cost, simulation.settlement
+                        )
                         >= target_amount
                         if target_amount is not None
                         else None
@@ -289,7 +295,13 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
                                 conditional_expenses=expenses,
                             )
                         )
-                if request.target_gain is not None and goal is not None:
+                has_requested_target = request.target_gain is not None
+                has_temporary_rule_target = (
+                    request.pricing_override is not None and rule_goal is not None
+                )
+                if goal is not None and (
+                    has_requested_target or has_temporary_rule_target
+                ):
                     recommendation = serialize_minimum_announced_price_result(
                         PricingEngine.minimum_announced_price(
                             base_cost,
