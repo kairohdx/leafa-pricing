@@ -53,7 +53,7 @@ def _commercial_margin_ratio(
     raise ValueError("Estratégia comercial inválida.")
 
 
-def _band_cents(
+def band_cents(
     band: FeeBand,
     max_cents: int,
 ) -> tuple[int, int]:
@@ -285,7 +285,7 @@ def _split_capped_rates(
     return capped_rates, boundaries
 
 
-def _first_gain_cents(
+def first_gain_cents(
     cost: Decimal,
     band: FeeBand,
     target: Decimal,
@@ -323,7 +323,7 @@ def _first_gain_cents(
     return None
 
 
-def _resolve_commercial_price(
+def resolve_commercial_price(
     cost: Decimal,
     strategy: str,
     percentage: Decimal,
@@ -338,7 +338,7 @@ def _resolve_commercial_price(
     max_cents = int(MAX_MONEY * 100)
 
     for band in profile.bands:
-        low, high = _band_cents(band, max_cents)
+        low, high = band_cents(band, max_cents)
 
         if low > high:
             continue
@@ -411,7 +411,7 @@ def _commercial_price_grid(
             raise ValueError("Arredondamento inválido.")
 
 
-def _minimum_announced_cents(
+def minimum_announced_cents(
     effective: Decimal,
     discount: Decimal,
     max_cents: int,

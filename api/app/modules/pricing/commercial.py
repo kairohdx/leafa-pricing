@@ -3,7 +3,11 @@ from decimal import Decimal
 from sqlalchemy.orm import selectinload
 
 from app.core.dependencies import tenant_statement
-from app.modules.pricing.domain import FeeBand, FeeProfile
+from app.modules.pricing.domain import (
+    FeeBand,
+    FeeProfile,
+    StrategyParameters,
+)
 from app.modules.pricing.engine import PricingEngine
 from app.modules.pricing.models import MarketplaceFeeProfile
 
@@ -36,7 +40,7 @@ def to_domain_profile(
 def calculate_with_profile(
     cost: Decimal | None,
     strategy: str,
-    parameters: dict,
+    parameters: StrategyParameters,
     profile: FeeProfile | None,
 ) -> dict:
     if profile is None:

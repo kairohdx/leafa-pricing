@@ -1,10 +1,13 @@
 """Apply a rule to captured costs, never reconstruct historical costs from the catalog."""
 from collections.abc import Mapping
 from decimal import Decimal, ROUND_HALF_UP, localcontext
-from app.modules.pricing.domain import FeeProfile
+from app.modules.pricing.domain import FeeProfile, StrategyParameters
 from app.modules.pricing.engine import PricingEngine
 from app.modules.pricing.money import MAX_MONEY
-from app.modules.pricing.validation import parse_fee_profile
+from app.modules.pricing.validation import (
+    parse_fee_profile,
+    parse_strategy_parameters,
+)
 
 
 def calculate(
@@ -13,6 +16,27 @@ def calculate(
     rule,
     profile: Mapping[str, object] | None = None,
 ):
+    strategy_key: str | None = None
+    parameters: StrategyParameters | None = None
+    parameter_error: str | None = None
+    if rule:
+        strategy = rule.get("strategy_key")
+        raw_parameters = rule.get("parameters")
+        if not isinstance(strategy, str) or not isinstance(
+            raw_parameters,
+            Mapping,
+        ):
+            parameter_error = "Parâmetros de precificação inválidos."
+        else:
+            try:
+                strategy_key = strategy
+                parameters = parse_strategy_parameters(
+                    strategy,
+                    raw_parameters,
+                )
+            except ValueError as error:
+                parameter_error = str(error)
+
     domain_profile: FeeProfile | None = (
         parse_fee_profile(profile)
         if rule and profile is not None
@@ -25,15 +49,21 @@ def calculate(
             cost = Decimal(captured["base_cost"]) if captured.get("base_cost") is not None else None
             result = {"status": "unavailable", "reason": captured.get("reason") or "Selecione uma regra.", "suggested_price": None}
             if rule:
-                try:
-                    result = PricingEngine.calculate(
-                        cost,
-                        rule["strategy_key"],
-                        rule["parameters"],
-                        profile=domain_profile,
+                if parameters is None or strategy_key is None:
+                    result["reason"] = (
+                        parameter_error
+                        or "Parâmetros de precificação inválidos."
                     )
-                except ValueError as error:
-                    result["reason"] = str(error)
+                else:
+                    try:
+                        result = PricingEngine.calculate(
+                            cost,
+                            strategy_key,
+                            parameters,
+                            profile=domain_profile,
+                        )
+                    except ValueError as error:
+                        result["reason"] = str(error)
             # Services have a catalog selling price, but no modeled cost.
             suggested = result.get("suggested_price")
             if line.kind.value == "service":

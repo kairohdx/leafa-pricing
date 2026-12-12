@@ -5,8 +5,18 @@ from sqlalchemy.orm import selectinload
 
 from app.core.dependencies import tenant_statement
 from app.modules.pricing.costs import product_costs
-from app.modules.pricing.domain import ConditionalExpense, FeeProfile
-from app.modules.pricing.engine import PricingEngine, validate
+from app.modules.pricing.domain import (
+    ConditionalExpense,
+    CostMultiplierParameters,
+    FeeProfile,
+    FixedAdditionParameters,
+    ManualMarginFeesParameters,
+    MarkupFeesParameters,
+    MarkupPercentParameters,
+    ProfileMarginFeesParameters,
+    TargetMarginParameters,
+)
+from app.modules.pricing.engine import PricingEngine
 from app.modules.pricing.models import PricingRule
 from app.modules.pricing.simulation_schemas import (
     CatalogSimulationRequest,
@@ -19,7 +29,10 @@ from app.modules.pricing.commercial import (
     calculate_with_profile,
     to_domain_profile,
 )
-from app.modules.pricing.validation import parse_conditional_expense
+from app.modules.pricing.validation import (
+    parse_conditional_expense,
+    parse_strategy_parameters,
+)
 from app.modules.pricing.money import money_text
 
 
@@ -35,10 +48,14 @@ def _price_result(
         return None
 
     try:
+        parameters = parse_strategy_parameters(
+            rule.strategy_key,
+            rule.parameters,
+        )
         result = calculate_with_profile(
             Decimal(cost),
             rule.strategy_key,
-            rule.parameters,
+            parameters,
             profile,
         )
     except ValueError:
@@ -84,25 +101,32 @@ def _rule_simulation_options(
 ) -> tuple[str, tuple[str, Decimal] | None]:
     """Return the announced-price rounding and the rule's measurable unit gain."""
     if override is not None:
-        key, parameters = override.strategy_key, override.parameters
+        key, raw_parameters = override.strategy_key, override.parameters
     elif rule is not None and rule.archived_at is None:
-        key, parameters = rule.strategy_key, rule.parameters
+        key, raw_parameters = rule.strategy_key, rule.parameters
     else:
         return "none", None
     try:
-        values, rounding = validate(key, parameters)
+        parameters = parse_strategy_parameters(key, raw_parameters)
     except ValueError:
         return "none", None
-    if key == "fixed_addition":
-        return rounding, ("fixed", values["addition"])
-    if key == "markup_percent":
-        return rounding, ("markup_percent", values["percentage"])
-    if key == "cost_multiplier" and values["multiplier"] >= 1:
-        return rounding, ("markup_percent", (values["multiplier"] - 1) * 100)
 
-    if key == "markup_fees":
+    if isinstance(parameters, FixedAdditionParameters):
+        return parameters.rounding, ("fixed", parameters.addition)
+    if isinstance(parameters, MarkupPercentParameters):
+        return parameters.rounding, ("markup_percent", parameters.percentage)
+    if (
+        isinstance(parameters, CostMultiplierParameters)
+        and parameters.multiplier >= 1
+    ):
+        return parameters.rounding, (
+            "markup_percent",
+            (parameters.multiplier - 1) * 100,
+        )
+
+    if isinstance(parameters, MarkupFeesParameters):
         if reference is None or cost is None or profile is None:
-            return rounding, None
+            return parameters.rounding, None
 
         settlement = PricingEngine.settlement(
             cost,
@@ -115,15 +139,26 @@ def _rule_simulation_options(
         goal = PricingEngine.target_gain(
             total_cost,
             "markup_percent",
-            values["percentage"],
+            parameters.percentage,
         )
 
-        return rounding, ("fixed", goal)
-    if key in {"target_margin", "margin_fees"} and reference is not None and cost is not None:
+        return parameters.rounding, ("fixed", goal)
+    if isinstance(
+        parameters,
+        (
+            TargetMarginParameters,
+            ManualMarginFeesParameters,
+            ProfileMarginFeesParameters,
+        ),
+    ) and reference is not None and cost is not None:
         # Keep the gain implied by the margin at the rule price, before promotions.
-        goal = PricingEngine.target_gain(Decimal(reference), "markup_percent", values["margin"])
-        return rounding, ("fixed", goal)
-    return rounding, None
+        goal = PricingEngine.target_gain(
+            Decimal(reference),
+            "markup_percent",
+            parameters.margin,
+        )
+        return parameters.rounding, ("fixed", goal)
+    return parameters.rounding, None
 
 
 def simulate_batch(db, auth, request: CatalogSimulationRequest):
@@ -158,12 +193,17 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
         reference_price = _price_result(base_cost, product.pricing_rule, profile,)
         override_price = None
         override_reason = None
-        if base_cost is not None and request.pricing_override is not None:
+        override = request.pricing_override
+        if base_cost is not None and override is not None:
             try:
+                parameters = parse_strategy_parameters(
+                    override.strategy_key,
+                    override.parameters,
+                )
                 override_result = calculate_with_profile(
                     base_cost,
-                    request.pricing_override.strategy_key,
-                    request.pricing_override.parameters,
+                    override.strategy_key,
+                    parameters,
                     profile,
                 )
                 override_price = override_result.get("suggested_price") if override_result["status"] == "available" else None

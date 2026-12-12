@@ -30,11 +30,37 @@ FeeSource = Literal["manual", "profile"]
 
 GoalType = Literal["fixed", "markup_percent"]
 
+ROUNDING_POLICIES: tuple[RoundingPolicy, ...] = (
+    "none",
+    "integer",
+    "ending_90",
+    "ending_99",
+)
+
 
 def _require_decimal(value: object, name: str) -> Decimal:
     if not isinstance(value, Decimal):
         raise ValueError(f"{name} deve ser Decimal.")
     return decimal(value)
+
+
+def validate_rounding_policy(value: object) -> RoundingPolicy:
+    if not isinstance(value, str):
+        raise ValueError("Arredondamento inválido.")
+    if value == "none":
+        return "none"
+    if value == "integer":
+        return "integer"
+    if value == "ending_90":
+        return "ending_90"
+    if value == "ending_99":
+        return "ending_99"
+    raise ValueError("Arredondamento inválido.")
+
+
+def _require_margin_below_100(value: Decimal) -> None:
+    if value >= 100:
+        raise ValueError("Margem deve ser menor que 100%.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,3 +159,101 @@ class ConditionalExpense:
         _require_decimal(self.fixed_amount, "fixed_amount")
         if self.percent_cap is not None:
             _require_decimal(self.percent_cap, "percent_cap")
+
+
+@dataclass(frozen=True, slots=True)
+class MarkupPercentParameters:
+    percentage: Decimal
+    rounding: RoundingPolicy = "none"
+
+    def __post_init__(self) -> None:
+        _require_decimal(self.percentage, "percentage")
+        validate_rounding_policy(self.rounding)
+
+
+@dataclass(frozen=True, slots=True)
+class TargetMarginParameters:
+    margin: Decimal
+    rounding: RoundingPolicy = "none"
+
+    def __post_init__(self) -> None:
+        margin = _require_decimal(self.margin, "margin")
+        _require_margin_below_100(margin)
+        validate_rounding_policy(self.rounding)
+
+
+@dataclass(frozen=True, slots=True)
+class ManualMarginFeesParameters:
+    margin: Decimal
+    fees: Decimal
+    fixed_cost: Decimal
+    rounding: RoundingPolicy = "none"
+    fee_source: FeeSource = "manual"
+
+    def __post_init__(self) -> None:
+        margin = _require_decimal(self.margin, "margin")
+        fees = _require_decimal(self.fees, "fees")
+        _require_decimal(self.fixed_cost, "fixed_cost")
+        _require_margin_below_100(margin)
+        if self.fee_source != "manual":
+            raise ValueError("A origem das taxas deve ser manual.")
+        if margin + fees >= 100:
+            raise ValueError("Margem mais taxas deve ser menor que 100%.")
+        validate_rounding_policy(self.rounding)
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileMarginFeesParameters:
+    margin: Decimal
+    rounding: RoundingPolicy = "none"
+    fee_source: FeeSource = "profile"
+
+    def __post_init__(self) -> None:
+        margin = _require_decimal(self.margin, "margin")
+        _require_margin_below_100(margin)
+        if self.fee_source != "profile":
+            raise ValueError("A origem das taxas deve ser profile.")
+        validate_rounding_policy(self.rounding)
+
+
+@dataclass(frozen=True, slots=True)
+class MarkupFeesParameters:
+    percentage: Decimal
+    rounding: RoundingPolicy = "none"
+
+    def __post_init__(self) -> None:
+        _require_decimal(self.percentage, "percentage")
+        validate_rounding_policy(self.rounding)
+
+
+@dataclass(frozen=True, slots=True)
+class CostMultiplierParameters:
+    multiplier: Decimal
+    rounding: RoundingPolicy = "none"
+
+    def __post_init__(self) -> None:
+        multiplier = _require_decimal(self.multiplier, "multiplier")
+        if multiplier == 0:
+            raise ValueError("Multiplicador deve ser maior que zero.")
+        validate_rounding_policy(self.rounding)
+
+
+@dataclass(frozen=True, slots=True)
+class FixedAdditionParameters:
+    addition: Decimal
+    rounding: RoundingPolicy = "none"
+
+    def __post_init__(self) -> None:
+        _require_decimal(self.addition, "addition")
+        validate_rounding_policy(self.rounding)
+
+
+StrategyParameters = (
+    MarkupPercentParameters
+    | TargetMarginParameters
+    | ManualMarginFeesParameters
+    | ProfileMarginFeesParameters
+    | MarkupFeesParameters
+    | CostMultiplierParameters
+    | FixedAdditionParameters
+)

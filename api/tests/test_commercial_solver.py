@@ -9,9 +9,10 @@ from app.modules.pricing.solver import (
     _first_commercial_cents,
     _RATE_DENOMINATOR,
     _HALF_RATE,
-    _resolve_commercial_price,
+    resolve_commercial_price,
 )
 from app.modules.pricing.domain import FeeBand, FeeProfile
+from app.modules.pricing.validation import parse_strategy_parameters
 
 
 def brute_force(
@@ -208,7 +209,7 @@ def test_resolve_commercial_price(
     strategy,
     expected,
 ):
-    result = _resolve_commercial_price(
+    result = resolve_commercial_price(
         cost=Decimal("16.21"),
         strategy=strategy,
         percentage=Decimal("30"),
@@ -220,7 +221,7 @@ def test_resolve_commercial_price(
 
 
 def test_resolve_crossing_fee_band(commercial_bands):
-    result = _resolve_commercial_price(
+    result = resolve_commercial_price(
         cost=Decimal("40.97"),
         strategy="markup_fees",
         percentage=Decimal("0"),
@@ -239,7 +240,7 @@ def test_resolve_expensive_next_band(commercial_bands):
         fixed_fee=Decimal("8"),
     )
 
-    result = _resolve_commercial_price(
+    result = resolve_commercial_price(
         cost=Decimal("40.97"),
         strategy="markup_fees",
         percentage=Decimal("0"),
@@ -271,7 +272,7 @@ def test_resolve_capped_fee(cap, expected):
         mandatory_percent_cap=cap,
     )
 
-    result = _resolve_commercial_price(
+    result = resolve_commercial_price(
         cost=Decimal("1000"),
         strategy="markup_fees",
         percentage=Decimal("0"),
@@ -313,7 +314,7 @@ def test_calculate_with_profile(
     result = PricingEngine.calculate(
         Decimal("16.21"),
         strategy,
-        parameters,
+        parse_strategy_parameters(strategy, parameters),
         profile=FeeProfile(tuple(commercial_bands)),
     )
 
@@ -346,19 +347,22 @@ def test_calculate_legacy_manual_fees(commercial_bands):
     original = PricingEngine.calculate(
         Decimal("16.21"),
         "margin_fees",
-        parameters,
+        parse_strategy_parameters("margin_fees", parameters),
     )
 
     explicit_manual = PricingEngine.calculate(
         Decimal("16.21"),
         "margin_fees",
-        parameters | {"fee_source": "manual"},
+        parse_strategy_parameters(
+            "margin_fees",
+            parameters | {"fee_source": "manual"},
+        ),
     )
 
     with_profile = PricingEngine.calculate(
         Decimal("16.21"),
         "margin_fees",
-        parameters,
+        parse_strategy_parameters("margin_fees", parameters),
         profile=FeeProfile(tuple(commercial_bands)),
     )
 
@@ -388,7 +392,7 @@ def test_calculate_missing_profile(strategy, parameters):
     result = PricingEngine.calculate(
         Decimal("16.21"),
         strategy,
-        parameters,
+        parse_strategy_parameters(strategy, parameters),
     )
 
     assert result["status"] == "unavailable"
@@ -400,10 +404,13 @@ def test_calculate_unreachable_target(commercial_bands):
     result = PricingEngine.calculate(
         Decimal("16.21"),
         "margin_fees",
-        {
-            "margin": "99",
-            "fee_source": "profile",
-        },
+        parse_strategy_parameters(
+            "margin_fees",
+            {
+                "margin": "99",
+                "fee_source": "profile",
+            },
+        ),
         profile=FeeProfile(tuple(commercial_bands)),
     )
 

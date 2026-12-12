@@ -3,7 +3,16 @@ from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP, localcontext
 from typing import Sequence
 from app.modules.pricing.domain import (
     ConditionalExpense,
+    CostMultiplierParameters,
+    FixedAdditionParameters,
     FeeProfile,
+    ManualMarginFeesParameters,
+    MarkupFeesParameters,
+    MarkupPercentParameters,
+    ProfileMarginFeesParameters,
+    ROUNDING_POLICIES,
+    StrategyParameters,
+    TargetMarginParameters,
 )
 from app.modules.pricing.money import (
     MAX_MONEY,
@@ -14,77 +23,15 @@ from app.modules.pricing.money import (
 )
 from app.modules.pricing.validation import (
     select_fee_band,
+    serialize_strategy_parameters,
 )
 from app.modules.pricing.solver import (
-    _band_cents,
-    _first_gain_cents,
-    _minimum_announced_cents,
-    _resolve_commercial_price,
+    band_cents,
     effective_price,
+    first_gain_cents,
+    minimum_announced_cents,
+    resolve_commercial_price,
 )
-
-FIELDS = {
-    "markup_percent": ("percentage",),
-    "target_margin": ("margin",),
-    "margin_fees": ("margin", "fees", "fixed_cost"),
-    "markup_fees": ("percentage",),
-    "cost_multiplier": ("multiplier",),
-    "fixed_addition": ("addition",),
-}
-ROUNDINGS = {"none", "integer", "ending_90", "ending_99"}
-def _requires_fee_profile(strategy, parameters):
-    return (
-        strategy == "markup_fees"
-        or (
-            strategy == "margin_fees"
-            and parameters.get("fee_source") == "profile"
-        )
-    )
-
-def _resolve_fields(strategy, parameters):
-    required = set(FIELDS[strategy])
-    optional = {"rounding"}
-
-    if strategy == "margin_fees":
-        optional.add("fee_source")
-
-        source = parameters.get("fee_source", "manual")
-
-        if source not in ("manual", "profile"):
-            raise ValueError("Origem das taxas inválida.")
-
-        if source == "profile":
-            required = {"margin"}
-
-    return required, optional
-
-
-def validate(strategy, parameters):
-    if strategy not in FIELDS:
-        raise ValueError("Estratégia desconhecida.")
-    if not isinstance(parameters, dict):
-        raise ValueError("Parâmetros inválidos.")
-
-    required, optional = _resolve_fields(strategy, parameters)
-
-    if (required - parameters.keys() or parameters.keys() - required - optional):
-        raise ValueError(
-            "Parâmetros obrigatórios: "
-            + ", ".join(sorted(required))
-            + "; opcionais: "
-            + ", ".join(sorted(optional))
-        )
-
-    values = {key: decimal(parameters[key]) for key in required}
-    rounding = parameters.get("rounding", "none")
-    if not isinstance(rounding, str) or rounding not in ROUNDINGS:
-        raise ValueError("Arredondamento inválido.")
-    if values.get("margin", Decimal(0)) + values.get("fees", Decimal(0)) >= 100:
-        raise ValueError("Margem mais taxas deve ser menor que 100%.")
-    if strategy == "cost_multiplier" and values["multiplier"] <= 0:
-        raise ValueError("Multiplicador deve ser maior que zero.")
-    return values, rounding
-
 
 def _commercial_target_gain(
     strategy: str,
@@ -111,13 +58,35 @@ class PricingEngine:
     def calculate(
         cost,
         strategy,
-        parameters,
+        parameters: StrategyParameters,
         *,
         profile: FeeProfile | None = None,
     ):
-        values, policy = validate(strategy, parameters)
+        if isinstance(parameters, MarkupPercentParameters):
+            expected_strategy = "markup_percent"
+        elif isinstance(parameters, TargetMarginParameters):
+            expected_strategy = "target_margin"
+        elif isinstance(
+            parameters,
+            (ManualMarginFeesParameters, ProfileMarginFeesParameters),
+        ):
+            expected_strategy = "margin_fees"
+        elif isinstance(parameters, MarkupFeesParameters):
+            expected_strategy = "markup_fees"
+        elif isinstance(parameters, CostMultiplierParameters):
+            expected_strategy = "cost_multiplier"
+        elif isinstance(parameters, FixedAdditionParameters):
+            expected_strategy = "fixed_addition"
+        else:
+            raise ValueError("Parâmetros de precificação inválidos.")
+
+        if strategy != expected_strategy:
+            raise ValueError("Os parâmetros não correspondem à estratégia.")
+
+        policy = parameters.rounding
         result = {"status": "unavailable", "reason": None, "base_cost": None,
-                  "strategy_key": strategy, "parameters": dict(parameters),
+                  "strategy_key": strategy,
+                  "parameters": serialize_strategy_parameters(parameters),
                   "price_before_adjustment": None, "suggested_price": None, "adjustment": None, "details": {}}
         if cost is None:
             return result | {"reason": "Custo-base indisponível."}
@@ -125,9 +94,10 @@ class PricingEngine:
         if not isinstance(cost, Decimal) or not cost.is_finite() or cost < 0:
             raise ValueError("Custo-base inválido.")
         result["base_cost"] = str(cost)
-        uses_profile = _requires_fee_profile(strategy, parameters)
-
-        if uses_profile:
+        if isinstance(
+            parameters,
+            (MarkupFeesParameters, ProfileMarginFeesParameters),
+        ):
             if profile is None:
                 return result | {
                     "reason": "Perfil comercial indisponível."
@@ -139,9 +109,9 @@ class PricingEngine:
                 }
 
             percentage = (
-                values["margin"]
-                if strategy == "margin_fees"
-                else values["percentage"]
+                parameters.margin
+                if isinstance(parameters, ProfileMarginFeesParameters)
+                else parameters.percentage
             )
 
             return PricingEngine._calculate_with_profile(
@@ -154,23 +124,38 @@ class PricingEngine:
             )
         with localcontext() as context:
             context.prec = 50
-            if strategy == "markup_percent":
-                raw = cost * (1 + values["percentage"] / 100)
-            elif strategy == "target_margin":
-                raw = cost / (1 - values["margin"] / 100)
-            elif strategy == "margin_fees":
-                raw = (cost + values["fixed_cost"]) / (1 - (values["margin"] + values["fees"]) / 100)
-            elif strategy == "cost_multiplier":
-                raw = cost * values["multiplier"]
+            if isinstance(parameters, MarkupPercentParameters):
+                raw = cost * (1 + parameters.percentage / 100)
+            elif isinstance(parameters, TargetMarginParameters):
+                raw = cost / (1 - parameters.margin / 100)
+            elif isinstance(parameters, ManualMarginFeesParameters):
+                raw = (cost + parameters.fixed_cost) / (
+                    1 - (parameters.margin + parameters.fees) / 100
+                )
+            elif isinstance(parameters, CostMultiplierParameters):
+                raw = cost * parameters.multiplier
             else:
-                raw = cost + values["addition"]
+                raw = cost + parameters.addition
             if raw > MAX_MONEY or cost > MAX_MONEY:
                 return result | {"reason": "Cálculo excede o limite monetário."}
             final = commercial_round(raw, policy)
             if final > MAX_MONEY:
                 return result | {"reason": "Arredondamento excede o limite monetário."}
-            fees = final * values.get("fees", Decimal(0)) / 100
-            margin = ((final - cost - values.get("fixed_cost", Decimal(0)) - fees) / final * 100) if final else None
+            fees = (
+                final * parameters.fees / 100
+                if isinstance(parameters, ManualMarginFeesParameters)
+                else Decimal(0)
+            )
+            fixed_cost = (
+                parameters.fixed_cost
+                if isinstance(parameters, ManualMarginFeesParameters)
+                else Decimal(0)
+            )
+            margin = (
+                (final - cost - fixed_cost - fees) / final * 100
+                if final
+                else None
+            )
             return result | {"status": "available", "base_cost": str(cost),
                 "price_before_adjustment": str(raw), "suggested_price": str(final),
                 "adjustment": str(final - raw), "details": {"rounding": policy,
@@ -185,7 +170,7 @@ class PricingEngine:
         result: dict,
         profile: FeeProfile,
     ) -> dict:
-        raw = _resolve_commercial_price(
+        raw = resolve_commercial_price(
             cost,
             strategy,
             percentage,
@@ -200,7 +185,7 @@ class PricingEngine:
         final = raw
 
         if policy != "none":
-            final = _resolve_commercial_price(
+            final = resolve_commercial_price(
                 cost,
                 strategy,
                 percentage,
@@ -363,12 +348,12 @@ class PricingEngine:
             raise ValueError("Desconto deve estar entre 0% e 100%.")
         target = PricingEngine.target_gain(cost, goal_type, goal_value)
         max_cents = int(MAX_MONEY * 100)
-        if rounding not in ROUNDINGS:
+        if rounding not in ROUNDING_POLICIES:
             raise ValueError("Arredondamento inválido.")
         for band in profile.bands:
-            low, high = _band_cents(band, max_cents)
+            low, high = band_cents(band, max_cents)
             while low <= high:
-                effective_cents = _first_gain_cents(
+                effective_cents = first_gain_cents(
                     cost,
                     band,
                     target,
@@ -380,7 +365,11 @@ class PricingEngine:
                 if effective_cents is None:
                     break
                 effective = Decimal(effective_cents) / 100
-                cents = _minimum_announced_cents(effective, discount, max_cents)
+                cents = minimum_announced_cents(
+                    effective,
+                    discount,
+                    max_cents,
+                )
                 announced = commercial_round(Decimal(cents) / 100, rounding)
                 if announced > MAX_MONEY:
                     break
@@ -424,9 +413,9 @@ class PricingEngine:
         target = PricingEngine.target_gain(cost, goal_type, goal_value)
         max_cents = int(effective_price(price, Decimal(0)) * 100)
         for band in profile.bands:
-            low, high = _band_cents(band, max_cents)
+            low, high = band_cents(band, max_cents)
             while low <= high:
-                effective_cents = _first_gain_cents(
+                effective_cents = first_gain_cents(
                     cost,
                     band,
                     target,
