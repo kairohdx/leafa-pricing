@@ -11,6 +11,7 @@ from app.modules.pricing.engine import (
     _resolve_commercial_price,
     PricingEngine,
 )
+from app.modules.pricing.domain import FeeBand
 
 
 def brute_force(
@@ -219,6 +220,34 @@ def test_resolve_commercial_price(
     )
 
     assert result == expected
+
+
+def test_resolve_commercial_price_accepts_fee_band_objects(
+    commercial_bands,
+):
+    typed_bands = tuple(
+        FeeBand(**band) for band in commercial_bands
+    )
+
+    assert _resolve_commercial_price(
+        cost=Decimal("16.21"),
+        strategy="markup_fees",
+        percentage=Decimal("30"),
+        bands=typed_bands,
+        mandatory_percent=Decimal("0"),
+        mandatory_fixed_fee=Decimal("0"),
+        mandatory_percent_cap=None,
+        rounding="ending_90",
+    ) == _resolve_commercial_price(
+        cost=Decimal("16.21"),
+        strategy="markup_fees",
+        percentage=Decimal("30"),
+        bands=commercial_bands,
+        mandatory_percent=Decimal("0"),
+        mandatory_fixed_fee=Decimal("0"),
+        mandatory_percent_cap=None,
+        rounding="ending_90",
+    )
 
 
 def test_resolve_crossing_fee_band(commercial_bands):

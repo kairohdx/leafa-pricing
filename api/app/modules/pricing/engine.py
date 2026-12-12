@@ -2,9 +2,12 @@
 from fractions import Fraction
 from math import lcm
 from collections.abc import Mapping
-from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, localcontext
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, localcontext
 from typing import Sequence
-from app.modules.pricing.domain import FeeBand
+from app.modules.pricing.domain import (
+    ConditionalExpense,
+    FeeBand,
+)
 from app.modules.pricing.money import (
     MAX_MONEY as MAX_MONEY,
     decimal as decimal,
@@ -13,8 +16,10 @@ from app.modules.pricing.money import (
     commercial_round as commercial_round,
 )
 from app.modules.pricing.validation import (
+    parse_conditional_expense,
     parse_fee_band,
     select_fee_band,
+    validate_fee_bands,
 )
 
 FIELDS = {
@@ -36,7 +41,20 @@ def _normalize_fee_bands(
 
     for band in bands:
         if isinstance(band, FeeBand):
-            normalized.append(band)
+            normalized.append(
+                FeeBand(
+                    minimum_price=decimal(band.minimum_price),
+                    maximum_price=(
+                        decimal(band.maximum_price)
+                        if band.maximum_price is not None
+                        else None
+                    ),
+                    commission_percent=decimal(
+                        band.commission_percent
+                    ),
+                    fixed_fee=decimal(band.fixed_fee),
+                )
+            )
 
         elif isinstance(band, Mapping):
             normalized.append(parse_fee_band(band))
@@ -66,16 +84,48 @@ def _normalize_fee_bands(
     return tuple(normalized)
 
 
-def decimal(value):
-    if isinstance(value, (float, bool)) or not isinstance(value, (str, int, Decimal)):
-        raise ValueError("Informe valores decimais como texto ou inteiro.")
-    try:
-        result = Decimal(value)
-    except (InvalidOperation, ValueError):
-        raise ValueError("Valor decimal inválido.") from None
-    if not result.is_finite() or result < 0 or result > MAX_MONEY or result.as_tuple().exponent < -12:
-        raise ValueError("Valor deve ser finito, não negativo, até 12 casas e dentro do limite monetário.")
-    return result
+def _normalize_conditional_expenses(
+    expenses: Sequence[object],
+) -> tuple[ConditionalExpense, ...]:
+    normalized: list[ConditionalExpense] = []
+
+    for expense in expenses:
+        if isinstance(expense, ConditionalExpense):
+            normalized.append(
+                ConditionalExpense(
+                    name=expense.name,
+                    percent=decimal(expense.percent),
+                    fixed_amount=decimal(expense.fixed_amount),
+                    percent_cap=(
+                        decimal(expense.percent_cap)
+                        if expense.percent_cap is not None
+                        else None
+                    ),
+                )
+            )
+
+        elif isinstance(expense, Mapping):
+            normalized.append(parse_conditional_expense(expense))
+
+        else:
+            cap = _value(expense, "percent_cap")
+            normalized.append(
+                ConditionalExpense(
+                    name=str(_value(expense, "name")),
+                    percent=decimal(
+                        _value(expense, "percent", Decimal(0))
+                    ),
+                    fixed_amount=decimal(
+                        _value(expense, "fixed_amount", Decimal(0))
+                    ),
+                    percent_cap=(
+                        decimal(cap) if cap is not None else None
+                    ),
+                )
+            )
+
+    return tuple(normalized)
+
 
 def _requires_fee_profile(strategy, parameters):
     return (
@@ -379,12 +429,14 @@ class PricingEngine:
         gain = _gain(receipt, cost)
         conditional = []
         conditional_total = Decimal(0)
-        for expense in conditional_expenses:
-            name = str(_value(expense, "name"))
-            rate = decimal(_value(expense, "percent", Decimal(0)))
-            fixed = decimal(_value(expense, "fixed_amount", Decimal(0)))
-            expense_cap_raw = _value(expense, "percent_cap")
-            expense_cap = decimal(expense_cap_raw) if expense_cap_raw is not None else None
+        normalized_expenses = _normalize_conditional_expenses(
+            conditional_expenses
+        )
+        for expense in normalized_expenses:
+            name = expense.name
+            rate = expense.percent
+            fixed = expense.fixed_amount
+            expense_cap = expense.percent_cap
             amount = _percentage_fee(price, rate)
             if expense_cap is not None:
                 amount = min(amount, expense_cap)
@@ -446,15 +498,27 @@ class PricingEngine:
             raise ValueError("Desconto deve estar entre 0% e 100%.")
         target = PricingEngine.target_gain(cost, goal_type, goal_value)
         ordered = _validated_bands(bands, mandatory_percent)
+        required_rate = decimal(mandatory_percent)
+        required_fixed = decimal(mandatory_fixed_fee)
+        cap = (
+            decimal(mandatory_percent_cap)
+            if mandatory_percent_cap is not None
+            else None
+        )
         max_cents = int(MAX_MONEY * 100)
         if rounding not in ROUNDINGS:
             raise ValueError("Arredondamento inválido.")
-        profile_args = (mandatory_percent, mandatory_fixed_fee, mandatory_percent_cap)
+        profile_args = (required_rate, required_fixed, cap)
+        normalized_expenses: tuple[ConditionalExpense, ...] | None = None
         for band in ordered:
             low, high = _band_cents(band, max_cents)
             while low <= high:
+                if normalized_expenses is None:
+                    normalized_expenses = _normalize_conditional_expenses(
+                        conditional_expenses
+                    )
                 effective_cents = _first_gain_cents(cost, band, target, low, high, *profile_args,
-                                                   conditional_expenses)
+                                                   normalized_expenses)
                 if effective_cents is None:
                     break
                 effective = Decimal(effective_cents) / 100
@@ -466,10 +530,10 @@ class PricingEngine:
                 if applied < effective or applied * 100 > high:
                     break
                 promo = PricingEngine.simulate(cost, announced, discount, ordered, *profile_args,
-                                               conditional_expenses=conditional_expenses)
+                                               conditional_expenses=normalized_expenses)
                 if Decimal(promo["gain_after_all_conditional_expenses"]) >= target:
                     regular = PricingEngine.simulate(cost, announced, Decimal(0), ordered, *profile_args,
-                                                      conditional_expenses=conditional_expenses)
+                                                      conditional_expenses=normalized_expenses)
                     return {"status": "available", "reason": None, "goal_type": goal_type,
                             "goal_value": str(decimal(goal_value)), "target_gain": money_text(target),
                             "discount_percent": str(discount), "announced_price": money_text(announced),
@@ -485,13 +549,25 @@ class PricingEngine:
         price, cost = decimal(announced_price), PricingEngine._cost(cost)
         target = PricingEngine.target_gain(cost, goal_type, goal_value)
         ordered = _validated_bands(bands, mandatory_percent)
+        required_rate = decimal(mandatory_percent)
+        required_fixed = decimal(mandatory_fixed_fee)
+        cap = (
+            decimal(mandatory_percent_cap)
+            if mandatory_percent_cap is not None
+            else None
+        )
         max_cents = int(PricingEngine.effective_price(price, Decimal(0)) * 100)
-        profile_args = (mandatory_percent, mandatory_fixed_fee, mandatory_percent_cap)
+        profile_args = (required_rate, required_fixed, cap)
+        normalized_expenses: tuple[ConditionalExpense, ...] | None = None
         for band in ordered:
             low, high = _band_cents(band, max_cents)
             while low <= high:
+                if normalized_expenses is None:
+                    normalized_expenses = _normalize_conditional_expenses(
+                        conditional_expenses
+                    )
                 effective_cents = _first_gain_cents(cost, band, target, low, high, *profile_args,
-                                                   conditional_expenses)
+                                                   normalized_expenses)
                 if effective_cents is None:
                     break
                 # Search the API's actual 6-place percentage lattice. Decimal division at
@@ -508,7 +584,7 @@ class PricingEngine:
                 if applied > high:
                     break
                 result = PricingEngine.simulate(cost, price, discount, ordered, *profile_args,
-                                                conditional_expenses=conditional_expenses)
+                                                conditional_expenses=normalized_expenses)
                 if Decimal(result["gain_after_all_conditional_expenses"]) >= target:
                     return {"status": "available", "reason": None, "goal_type": goal_type,
                             "target_gain": str(target), "maximum_discount_percent": str(discount),
@@ -551,30 +627,30 @@ def _percentage_fee(price, rate):
         return money_round(price * rate / 100)
 
 
-def _validated_bands(bands, mandatory_percent):
+def _validated_bands(
+    bands: Sequence[object],
+    mandatory_percent: Decimal,
+) -> tuple[FeeBand, ...]:
     if not bands:
         raise ValueError("Perfil sem faixas de taxas.")
     required_rate = decimal(mandatory_percent)
-    ordered = sorted(bands, key=lambda row: decimal(_value(row, "minimum_price")))
-    if decimal(_value(ordered[0], "minimum_price")) != 0:
-        raise ValueError("Faixas devem começar em zero.")
-    for index, band in enumerate(ordered):
-        lower, upper_raw = decimal(_value(band, "minimum_price")), _value(band, "maximum_price")
-        upper = decimal(upper_raw) if upper_raw is not None else None
-        if decimal(_value(band, "commission_percent")) + required_rate >= 100:
-            raise ValueError("Taxas percentuais combinadas devem ser menores que 100%.")
-        last = index == len(ordered) - 1
-        if last != (upper is None):
-            raise ValueError("A última faixa deve ser aberta e as anteriores limitadas.")
-        if upper is not None and (upper <= lower or upper != decimal(_value(ordered[index + 1], "minimum_price"))):
-            raise ValueError("Faixas devem ser contíguas e crescentes.")
-    return ordered
+    normalized = _normalize_fee_bands(bands)
+    return validate_fee_bands(
+        normalized,
+        required_rate,
+    )
 
 
-def _band_cents(band, max_cents):
-    low = int(decimal(_value(band, "minimum_price")) * 100)
-    upper_raw = _value(band, "maximum_price")
-    high = min(max_cents, int(decimal(upper_raw) * 100) - 1) if upper_raw is not None else max_cents
+def _band_cents(
+    band: FeeBand,
+    max_cents: int,
+) -> tuple[int, int]:
+    low = int(band.minimum_price * 100)
+    high = (
+        min(max_cents, int(band.maximum_price * 100) - 1)
+        if band.maximum_price is not None
+        else max_cents
+    )
     return low, high
 
 
@@ -747,20 +823,20 @@ def _first_commercial_cents(
 
 
 def _split_capped_rates(
-    fees,
+    fees: Sequence[tuple[Decimal, Decimal | None]],
     low: int,
     high: int,
-):
-    capped_rates = []
+) -> tuple[list[tuple[int, int | None, int | None]], list[int]]:
+    capped_rates: list[tuple[int, int | None, int | None]] = []
 
     for percent, maximum in fees:
-        rate = int(decimal(percent) * (10**12))
+        rate = int(percent * (10**12))
 
         if not rate:
             continue
 
         maximum = (
-            int(decimal(maximum) * 100)
+            int(maximum * 100)
             if maximum is not None
             else None
         )
@@ -781,8 +857,9 @@ def _split_capped_rates(
         low,
         *sorted({
             start
-            for _, start, _ in capped_rates
+            for _, start, amount in capped_rates
             if start is not None
+            and amount is not None
             and low < start <= high
         }),
         high + 1,
@@ -791,13 +868,22 @@ def _split_capped_rates(
     return capped_rates, boundaries
 
 
-def _first_gain_cents(cost, band, target, low, high, mandatory_percent, mandatory_fixed_fee, cap,
-                      conditional_expenses):
-    fixed = decimal(_value(band, "fixed_fee")) + decimal(mandatory_fixed_fee)
-    fees = [(_value(band, "commission_percent"), None), (mandatory_percent, cap)]
+def _first_gain_cents(
+    cost: Decimal,
+    band: FeeBand,
+    target: Decimal,
+    low: int,
+    high: int,
+    mandatory_percent: Decimal,
+    mandatory_fixed_fee: Decimal,
+    cap: Decimal | None,
+    conditional_expenses: Sequence[ConditionalExpense],
+) -> int | None:
+    fixed = band.fixed_fee + mandatory_fixed_fee
+    fees = [(band.commission_percent, None), (mandatory_percent, cap)]
     for expense in conditional_expenses:
-        fixed += decimal(_value(expense, "fixed_amount", Decimal(0)))
-        fees.append((_value(expense, "percent", Decimal(0)), _value(expense, "percent_cap")))
+        fixed += expense.fixed_amount
+        fees.append((expense.percent, expense.percent_cap))
     capped_rates, boundaries = _split_capped_rates(fees, low, high)
     with localcontext() as context:
         context.prec = 60
@@ -806,7 +892,13 @@ def _first_gain_cents(cost, band, target, low, high, mandatory_percent, mandator
                 int(threshold.to_integral_value(rounding=ROUND_FLOOR)) + 1)
     for left, right in zip(boundaries, boundaries[1:]):
         rates = [rate for rate, start, _ in capped_rates if start is None or start > left]
-        capped = sum(amount for _, start, amount in capped_rates if start is not None and start <= left)
+        capped = sum(
+            amount
+            for _, start, amount in capped_rates
+            if start is not None
+            and amount is not None
+            and start <= left
+        )
         found = _first_net_cents(left, right - 1, rates, goal + capped)
         if found is not None:
             return found
@@ -817,7 +909,7 @@ def _resolve_commercial_price(
     cost: Decimal,
     strategy: str,
     percentage: Decimal,
-    bands,
+    bands: Sequence[object],
     mandatory_percent: Decimal,
     mandatory_fixed_fee: Decimal,
     mandatory_percent_cap: Decimal | None,
@@ -829,6 +921,13 @@ def _resolve_commercial_price(
         1 - _commercial_margin_ratio(strategy, percentage))
 
     ordered = _validated_bands(bands, mandatory_percent)
+    required_rate = decimal(mandatory_percent)
+    required_fixed = decimal(mandatory_fixed_fee)
+    cap = (
+        decimal(mandatory_percent_cap)
+        if mandatory_percent_cap is not None
+        else None
+    )
 
     max_cents = int(MAX_MONEY * 100)
 
@@ -840,13 +939,13 @@ def _resolve_commercial_price(
 
         fixed = (
             Fraction(cost)
-            + Fraction(decimal(_value(band, "fixed_fee")))
-            + Fraction(decimal(mandatory_fixed_fee))
+            + Fraction(band.fixed_fee)
+            + Fraction(required_fixed)
         ) * 100
 
         fees = [
-            (_value(band, "commission_percent"), None),
-            (mandatory_percent, mandatory_percent_cap),
+            (band.commission_percent, None),
+            (required_rate, cap),
         ]
 
         capped_rates, boundaries = _split_capped_rates(fees, low, high)
@@ -864,6 +963,7 @@ def _resolve_commercial_price(
                 amount
                 for _, start, amount in capped_rates
                 if start is not None and start <= left
+                and amount is not None
             )
 
             found = _first_commercial_cents(

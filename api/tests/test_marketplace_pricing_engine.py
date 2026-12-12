@@ -2,6 +2,7 @@ from decimal import Decimal as D
 
 import pytest
 
+from app.modules.pricing.domain import ConditionalExpense
 from app.modules.pricing.engine import PricingEngine
 
 
@@ -32,6 +33,26 @@ def test_required_fees_and_conditional_expenses_are_separate():
     assert result["estimated_gain"] == "61.00"
     assert result["conditional_expenses_total"] == "13.00"
     assert result["gain_after_all_conditional_expenses"] == "48.00"
+
+
+def test_settlement_accepts_typed_conditional_expenses():
+    legacy_expenses = [
+        {"name": "Afiliado", "percent": "10", "fixed_amount": "0"},
+        {"name": "Frete", "percent": "0", "fixed_amount": "3"},
+    ]
+    typed_expenses = [
+        ConditionalExpense("Afiliado", D("10"), D("0")),
+        ConditionalExpense("Frete", D("0"), D("3")),
+    ]
+
+    legacy = PricingEngine.settlement(
+        D("20"), D("100"), BANDS, conditional_expenses=legacy_expenses
+    )
+    typed = PricingEngine.settlement(
+        D("20"), D("100"), BANDS, conditional_expenses=typed_expenses
+    )
+
+    assert typed == legacy
 
 
 def test_inverse_price_meets_fixed_gain_after_discount_and_rounding():
