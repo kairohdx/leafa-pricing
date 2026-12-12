@@ -5,7 +5,9 @@ from decimal import Decimal, localcontext
 def convert(quantity: Decimal, source, target) -> Decimal:
     if source.dimension_id != target.dimension_id:
         raise ValueError("Unidades dimensionalmente incompatíveis.")
+    numerator, denominator = quantity.as_integer_ratio()
+    numerator *= source.factor_numerator * target.factor_denominator
+    denominator *= source.factor_denominator * target.factor_numerator
     with localcontext() as context:
         context.prec = 50
-        return (quantity * Decimal(source.factor_numerator) * Decimal(target.factor_denominator)
-                / Decimal(source.factor_denominator) / Decimal(target.factor_numerator))
+        return Decimal(numerator) / Decimal(denominator)

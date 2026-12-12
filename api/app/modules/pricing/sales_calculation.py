@@ -3,7 +3,7 @@ from decimal import Decimal, ROUND_HALF_UP, localcontext
 from app.modules.pricing.engine import PricingEngine, MAX_MONEY
 
 
-def calculate(lines, costs, rule):
+def calculate(lines, costs, rule, profile=None):
     with localcontext() as context:
         context.prec = 50
         rows = []
@@ -12,7 +12,28 @@ def calculate(lines, costs, rule):
             result = {"status": "unavailable", "reason": captured.get("reason") or "Selecione uma regra.", "suggested_price": None}
             if rule:
                 try:
-                    result = PricingEngine.calculate(cost, rule["strategy_key"], rule["parameters"])
+                    result = PricingEngine.calculate(
+                        cost,
+                        rule["strategy_key"],
+                        rule["parameters"],
+                        bands=profile["bands"] if profile is not None else None,
+                        mandatory_percent=(
+                            Decimal(profile["mandatory_percent"])
+                            if profile is not None
+                            else Decimal(0)
+                        ),
+                        mandatory_fixed_fee=(
+                            Decimal(profile["mandatory_fixed_fee"])
+                            if profile is not None
+                            else Decimal(0)
+                        ),
+                        mandatory_percent_cap=(
+                            Decimal(profile["mandatory_percent_cap"])
+                            if profile is not None
+                            and profile["mandatory_percent_cap"] is not None
+                            else None
+                        ),
+                    )
                 except ValueError as error:
                     result["reason"] = str(error)
             # Services have a catalog selling price, but no modeled cost.

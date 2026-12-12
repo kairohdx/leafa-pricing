@@ -19,6 +19,10 @@ from app.modules.sales.schemas import SaleRead, SaleSummary
 from app.modules.services.models import Service
 from app.modules.pricing.costs import product_cost, material_cost
 from app.modules.pricing.sales_calculation import calculate
+from app.modules.pricing.commercial import (
+    fee_profile,
+    capture_fee_profile,
+)
 
 
 def lock_company(db, auth):
@@ -49,11 +53,23 @@ def list_sales(db, auth, params, status=None, start=None, end=None):
 def rule_snapshot(db, auth, rule_id):
     if rule_id is None:
         return None, None
+
     rule = get_tenant_record(db, PricingRule, rule_id, auth)
     editable(rule)
-    return rule.version, {"rule": {"id": str(rule.id), "name": rule.name, "version": rule.version,
-                                   "strategy_key": rule.strategy_key, "parameters": deepcopy(rule.parameters)},
-                          "calculation_status": "unavailable"}
+
+    profile = fee_profile(db, auth)
+
+    return rule.version, {
+        "rule": {
+            "id": str(rule.id),
+            "name": rule.name,
+            "version": rule.version,
+            "strategy_key": rule.strategy_key,
+            "parameters": deepcopy(rule.parameters),
+        },
+        "fee_profile": capture_fee_profile(profile),
+        "calculation_status": "unavailable",
+    }
 
 
 def build_lines(db, auth, sale_id, inputs):
@@ -96,7 +112,7 @@ def build_lines(db, auth, sale_id, inputs):
 
 def apply_calculation(sale, lines, costs):
     snapshot = deepcopy(sale.pricing_snapshot) or {}
-    result = calculate(lines, costs, snapshot.get("rule"))
+    result = calculate(lines, costs, snapshot.get("rule"), snapshot.get("fee_profile"),)
     for line, row in zip(lines, result["lines"], strict=True):
         row["line_id"] = str(line.id)
         price = row["pricing"].get("suggested_price")
@@ -176,3 +192,51 @@ def transition(db, auth, sale_id, target, request_id):
     audit(db, auth, sale, "status_change", {"before": previous.value, "after": target.value}, request_id)
     db.commit()
     return detail(db, auth, sale.id)
+
+
+def preview(db, auth, data):
+    sale = detail(db, auth, data.sale_id) if data.sale_id else None
+
+    if sale and sale.pricing_rule_id == data.pricing_rule_id:
+        snapshot = sale.pricing_snapshot
+    else:
+        _, snapshot = rule_snapshot(db, auth, data.pricing_rule_id)
+
+    if data.lines is not None:
+        lines, costs = build_lines(
+            db, auth, data.sale_id, data.lines
+        )
+    elif sale:
+        lines = list(sale.lines)
+
+        previous = {
+            row.get("line_id"): row["cost"]
+            for row in (sale.pricing_snapshot or {})
+            .get("calculation", {})
+            .get("lines", [])
+        }
+
+        costs = [
+            previous.get(
+                str(line.id),
+                {
+                    "base_cost": (
+                        str(line.unit_cost_snapshot)
+                        if line.unit_cost_snapshot is not None
+                        else None
+                    )
+                },
+            )
+            for line in lines
+        ]
+    else:
+        lines, costs = [], []
+
+    snapshot = snapshot or {}
+
+    return calculate(
+        lines,
+        costs,
+        snapshot.get("rule"),
+        snapshot.get("fee_profile"),
+    )

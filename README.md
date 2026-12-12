@@ -39,6 +39,8 @@ leafa-pricing/
 
 ## Estado atual
 
+A área operacional está disponível em `/operacao` ou pelo link “Área operacional” no painel. Ela reúne cadastro de produtos, insumos e simulação de preços. Veja o [registro da Feat 03](doc/feat-03-entrega.md).
+
 Os CRUDs e consultas da API estão implementados, com autenticação por sessão, permissões e isolamento por empresa. O frontend inclui contas, administração de usuários, catálogo de materiais/embalagens, serviços e produtos com composição, regras de precificação, vendas com total manual e histórico, indicadores por período/moeda e auditoria administrativa, com navegação responsiva. O motor executa cinco estratégias de precificação, conversões, custos por composição, arredondamento comercial e previews no frontend, preservando snapshots das vendas. A validação de publicação continua pendente. Render é o destino escolhido para publicação.
 
 A arquitetura prevista é uma API modular com SQLAlchemy e Alembic, usando SQLite inicialmente e preparada para evoluir para PostgreSQL. A demonstração no Render usa SQLite efêmero, sem banco separado, com migrações e seed de unidades no startup. Os dados são descartáveis e a interface informa essa condição.

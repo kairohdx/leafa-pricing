@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from tests.test_companies import client, login
 from tests.test_materials import catalog
 from tests.test_products import product
@@ -36,7 +38,7 @@ def test_reusable_stages_linking_costs_and_safe_deletion(catalog):
     assert updated.status_code == 200 and updated.json()["cost_per_unit"] == "4.00"
     for product_id in (first["id"], second["id"]):
         cost = client.get(f"/products/{product_id}/cost", headers=admin).json()
-        assert cost["base_cost"] == "4.00"
+        assert Decimal(cost["base_cost"]) == Decimal("4")
 
     assert client.delete(f"/products/{first['id']}/production-stages/{one.json()['id']}", headers=admin).status_code == 204
     assert client.get(f"/production-stages/{stage['id']}", headers=admin).status_code == 200
@@ -89,8 +91,22 @@ def test_sale_snapshot_keeps_original_stage_cost_after_catalog_edit(catalog):
     assert captured[0]["cost_per_unit"] == "3.25"
 
     client.patch(f"/production-stages/{stage['id']}", headers=admin, json={"cost_per_unit": "8.00"})
-    assert client.get(f"/products/{product_record['id']}/cost", headers=admin).json()["base_cost"] == "8.00"
+    assert Decimal(client.get(f"/products/{product_record['id']}/cost", headers=admin).json()["base_cost"]) == Decimal("8")
     historical = client.post("/sales/preview", headers=admin, json={"sale_id": created["id"]}).json()
     assert historical["cost_total"] == "3.25"
     completed = client.post(f"/sales/{created['id']}/complete", headers=admin).json()
     assert completed["pricing_snapshot"] == created["pricing_snapshot"]
+
+
+def test_production_stage_quantity_multiplies_per_product_unit(catalog):
+    client, admin, _ = catalog
+    product_record = product(client, admin).json()
+    stage = create_stage(client, admin, cost_per_unit="2.50").json()
+    linked = client.post(f"/products/{product_record['id']}/production-stages", headers=admin,
+                         json={"production_stage_id": stage["id"], "quantity": "2"})
+    assert linked.status_code == 201 and linked.json()["quantity"] == "2.000000"
+    cost = client.get(f"/products/{product_record['id']}/cost", headers=admin).json()
+    assert Decimal(cost["base_cost"]) == Decimal("5")
+    assert Decimal(cost["production_costs"][0]["cost"]) == Decimal("5")
+    assert client.post(f"/products/{product_record['id']}/production-stages", headers=admin,
+                       json={"production_stage_id": stage["id"], "quantity": "0"}).status_code == 422

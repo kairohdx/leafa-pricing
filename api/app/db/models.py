@@ -6,6 +6,6 @@ from app.modules.materials.models import Material, MaterialPackage
 from app.modules.products.models import Product, ProductMaterial
 from app.modules.production.models import ProductionStage, ProductProductionStage
 from app.modules.services.models import Service
-from app.modules.pricing.models import PricingRule
+from app.modules.pricing.models import PricingRule, MarketplaceFeeProfile, MarketplaceFeeBand
 from app.modules.sales.models import Sale, SaleLine
 from app.modules.audit.models import AuditEvent

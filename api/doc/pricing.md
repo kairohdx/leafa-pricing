@@ -80,3 +80,6 @@ Preview de venda aceita `pricing_rule_id`, `lines` e opcionalmente `sale_id`. Co
 `tests/test_pricing_engine.py` cobre estratégias, decimais, custo zero, validações, limites, conversões, arredondamentos, embalagens, previews, isolamento, snapshots e substituição de regra/itens. `test_pricing.py` mantém cobertura de versionamento, padrão, permissões e auditoria. Veja também [vendas](sales.md) e [frontend](../../front/doc/vendas-precificacao.md).
 
 Resultado final em 21/09/2026: 154 testes da API aprovados, 1 PostgreSQL ignorado; 79 testes frontend e 32 E2E aprovados, 2 cenários Nginx ignorados. Ruff, ESLint, TypeScript e build aprovados no Windows. Sem validação remota ou deploy.
+
+
+Consulte tamb?m a documenta??o do [simulador de cat?logo](catalog-simulation.md), das taxas edit?veis e das recomenda??es com desconto.

@@ -87,6 +87,16 @@ def test_conversion(source, target, quantity, expected):
     assert convert(D(quantity), source, target) == D(expected)
 
 
+def test_equivalent_large_factors_round_to_the_same_conversion():
+    numerator = 3733073800989720573
+    denominator = 1601468983405878090
+    target = unit("mass", 3186186077639442685, 3678707466672223398)
+    quantity = D("9223372036854.775807")
+    direct = convert(quantity, unit("mass", numerator, denominator), target)
+    scaled = convert(quantity, unit("mass", 2 * numerator, 2 * denominator), target)
+    assert direct == scaled
+
+
 def test_component_cost_and_empty_composition():
     quantity, cost = CostEngine.component(D("70"), D("1"), D("125"), unit("mass", 1), unit("mass", 1, 1000))
     assert quantity == D("0.125") and cost == D("8.75")

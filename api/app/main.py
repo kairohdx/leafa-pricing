@@ -17,8 +17,12 @@ from app.modules.units.router import router as units_router
 from app.modules.materials.router import router as materials_router
 from app.modules.services.router import router as services_router
 from app.modules.products.router import router as products_router
+from app.modules.products.operational_router import router as operational_products_router
 from app.modules.production.router import router as production_router
 from app.modules.pricing.router import router as pricing_router
+from app.modules.pricing.fees_router import router as fees_router
+from app.modules.pricing.simulation_router import router as simulation_router
+from app.modules.pricing.groups_router import router as pricing_groups_router
 from app.modules.sales.router import router as sales_router
 from app.modules.audit.router import router as audit_router
 from app.modules.analytics.router import router as analytics_router
@@ -56,8 +60,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(materials_router)
     app.include_router(services_router)
     app.include_router(products_router)
+    app.include_router(operational_products_router)
     app.include_router(production_router)
     app.include_router(pricing_router)
+    app.include_router(fees_router)
+    app.include_router(simulation_router)
+    app.include_router(pricing_groups_router)
     app.include_router(sales_router)
     app.include_router(audit_router)
     app.include_router(analytics_router)

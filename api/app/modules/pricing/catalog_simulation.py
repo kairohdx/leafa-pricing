@@ -1,0 +1,249 @@
+from decimal import Decimal
+from sqlalchemy import func, select
+from sqlalchemy.orm import selectinload
+
+from app.core.dependencies import tenant_statement
+from app.modules.pricing.costs import product_costs
+from app.modules.pricing.engine import PricingEngine, money_text, validate
+from app.modules.pricing.models import MarketplaceFeeProfile
+from app.modules.pricing.simulation_schemas import CatalogSimulationRequest
+from app.modules.products.models import Product
+from app.modules.pricing.commercial import (
+    fee_profile,
+    calculate_with_profile,
+    _profile_args,
+)
+
+
+def _price_result(
+    cost: Decimal | None,
+    rule,
+    profile: MarketplaceFeeProfile | None,
+) -> str | None:
+    if cost is None or rule is None:
+        return None
+
+    if rule.archived_at is not None:
+        return None
+
+    try:
+        result = calculate_with_profile(
+            Decimal(cost),
+            rule.strategy_key,
+            rule.parameters,
+            profile,
+        )
+    except ValueError:
+        return None
+
+    return (
+        result.get("suggested_price")
+        if result["status"] == "available"
+        else None
+    )
+
+
+def _conditional_simulations(cost, announced, discount, profile, scenarios):
+    results = []
+    for scenario in scenarios:
+        expenses = [expense.model_dump() for expense in scenario.expenses]
+        result = PricingEngine.simulate(cost, announced, discount, *_profile_args(profile),
+                                       conditional_expenses=expenses)
+        results.append({"name": scenario.name, **result})
+    return results
+
+
+def _rule_simulation_options(rule, override, reference, cost, profile):
+    """Return the announced-price rounding and the rule's measurable unit gain."""
+    if override is not None:
+        key, parameters = override.strategy_key, override.parameters
+    elif rule is not None and rule.archived_at is None:
+        key, parameters = rule.strategy_key, rule.parameters
+    else:
+        return "none", None
+    try:
+        values, rounding = validate(key, parameters)
+    except ValueError:
+        return "none", None
+    if key == "fixed_addition":
+        return rounding, ("fixed", values["addition"])
+    if key == "markup_percent":
+        return rounding, ("markup_percent", values["percentage"])
+    if key == "cost_multiplier" and values["multiplier"] >= 1:
+        return rounding, ("markup_percent", (values["multiplier"] - 1) * 100)
+
+    if key == "markup_fees":
+        if reference is None or cost is None or profile is None:
+            return rounding, None
+
+        settlement = PricingEngine.settlement(
+            cost,
+            Decimal(reference),
+            *_profile_args(profile),
+        )
+
+        total_cost = cost + Decimal(settlement["total_fees"])
+
+        goal = PricingEngine.target_gain(
+            total_cost,
+            "markup_percent",
+            values["percentage"],
+        )
+
+        return rounding, ("fixed", goal)
+    if key in {"target_margin", "margin_fees"} and reference is not None and cost is not None:
+        # Keep the gain implied by the margin at the rule price, before promotions.
+        goal = PricingEngine.target_gain(Decimal(reference), "markup_percent", values["margin"])
+        return rounding, ("fixed", goal)
+    return rounding, None
+
+
+def simulate_batch(db, auth, request: CatalogSimulationRequest):
+    ids = [entry.product_id for entry in request.products]
+    products = list(db.scalars(tenant_statement(Product, auth).where(
+        Product.id.in_(ids)).options(selectinload(Product.pricing_rule))))
+    by_id = {product.id: product for product in products}
+    costs = product_costs(db, auth, products)
+    profile = fee_profile(db, auth)
+    expenses = [expense.model_dump() for expense in request.applied_expenses]
+    result_items = []
+
+    for input_row in request.products:
+        product = by_id.get(input_row.product_id)
+        if product is None:
+            result_items.append({"product_id": input_row.product_id, "product_name": None,
+                "status": "unavailable", "reason": "Produto não encontrado nesta empresa.",
+                "costs": None, "pricing_rule_id": None, "reference_price": None,
+                "announced_price_used": str(input_row.announced_price) if input_row.announced_price is not None else None,
+                "scenarios": [], "recommendation": None, "discount_limits": None})
+            continue
+        cost_data = costs[product.id]
+        base_cost = cost_data["exact_base_cost"]
+        reference_price = _price_result(base_cost, product.pricing_rule, profile,)
+        override_price = None
+        override_reason = None
+        if base_cost is not None and request.pricing_override is not None:
+            try:
+                override_result = calculate_with_profile(
+                    base_cost,
+                    request.pricing_override.strategy_key,
+                    request.pricing_override.parameters,
+                    profile,
+                )
+                override_price = override_result.get("suggested_price") if override_result["status"] == "available" else None
+                override_reason = override_result.get("reason")
+            except ValueError as error:
+                override_reason = str(error)
+        announced = input_row.announced_price
+        price_source = "request" if announced is not None else None
+        if announced is None and override_price is not None:
+            announced, price_source = Decimal(override_price), "temporary_pricing_override"
+        if announced is None and reference_price is not None:
+            announced, price_source = Decimal(reference_price), "product_pricing_rule"
+
+        reason = cost_data["reason"]
+        if reason is None and profile is None:
+            reason = "Perfil de taxas do TikTok Shop não configurado."
+        elif reason is None and announced is None:
+            if product.pricing_rule_id is None and request.pricing_override is None:
+                reason = "Produto sem regra de precificação; informe uma regra temporária ou preço anunciado."
+            else:
+                reason = override_reason or "Não foi possível calcular o preço de referência."
+
+        scenarios = []
+        recommendation = None
+        limits = None
+        target_amount = None
+        if base_cost is not None and profile is not None and announced is not None:
+            try:
+                rounding, rule_goal = _rule_simulation_options(product.pricing_rule, request.pricing_override,
+                                                                 override_price or reference_price, base_cost, profile)
+                goal = ((request.target_gain.kind, request.target_gain.value) if request.target_gain
+                        else rule_goal if request.use_rule_target else None)
+                if goal is not None:
+                    target_amount = PricingEngine.target_gain(base_cost, *goal)
+                for discount in request.discounts:
+                    base_result = PricingEngine.simulate(base_cost, announced, discount,
+                                                         *_profile_args(profile), conditional_expenses=expenses)
+                    base_result["price_source"] = price_source
+                    base_result["meets_target"] = (Decimal(base_result["gain_after_all_conditional_expenses"]) >= target_amount
+                                                   if target_amount is not None else None)
+                    base_result["conditional_scenarios"] = _conditional_simulations(
+                        base_cost, announced, discount, profile, request.conditional_scenarios)
+                    scenarios.append(base_result)
+                if request.calculate_limits:
+                    limits = {"break_even": PricingEngine.maximum_discount(announced, base_cost,
+                        "fixed", Decimal(0), *_profile_args(profile), conditional_expenses=expenses)}
+                    if goal is not None:
+                        limits["target_gain"] = PricingEngine.maximum_discount(announced, base_cost,
+                            *goal, *_profile_args(profile), conditional_expenses=expenses)
+                if request.target_gain is not None and goal is not None:
+                    recommendation = PricingEngine.minimum_announced_price(base_cost,
+                        request.promotion_discount_percent, *goal, *_profile_args(profile),
+                        rounding=rounding, conditional_expenses=expenses)
+            except ValueError as error:
+                reason = str(error)
+                scenarios = []
+        status = "available" if scenarios else "unavailable"
+        if cost_data["status"] == "unavailable":
+            status, reason = "unavailable", cost_data["reason"]
+        result_items.append({
+            "product_id": product.id, "product_name": product.name,
+            "status": status, "reason": reason,
+            "costs": {"material_cost": cost_data["material_cost"],
+                      "production_cost": cost_data["production_cost"],
+                      "total_cost": cost_data["base_cost"],
+                      "components": cost_data["components"],
+                      "production_stages": cost_data["production_stages"],
+                      "issues": cost_data["issues"]},
+            "pricing_rule_id": product.pricing_rule_id,
+            "reference_price": str(reference_price) if reference_price is not None else None,
+            "override_price": str(override_price) if override_price is not None else None,
+            "announced_price_used": str(announced) if announced is not None else None,
+            "scenarios": scenarios, "recommendation": recommendation,
+            "discount_limits": limits,
+            "target_gain": money_text(target_amount) if target_amount is not None else None,
+        })
+    return {"marketplace_profile_id": profile.id if profile else None,
+            "marketplace_key": "tiktok_shop", "items": result_items}
+
+
+def catalog_summary(db, auth, params, reference_discount=Decimal("25"), search=None):
+    statement = tenant_statement(Product, auth).where(Product.archived_at.is_(None))
+    if search:
+        statement = statement.where(Product.name.icontains(search, autoescape=True)
+                                    | Product.sku.icontains(search, autoescape=True))
+    total = db.scalar(select(func.count()).select_from(statement.order_by(None).subquery())) or 0
+    products = list(db.scalars(statement.options(selectinload(Product.pricing_rule)).order_by(
+        Product.name.asc(), Product.id.asc()).offset(params.offset).limit(params.page_size)))
+    costs = product_costs(db, auth, products)
+    profile = fee_profile(db, auth)
+    rows = []
+    for product in products:
+        data = costs[product.id]
+        base_cost = data["exact_base_cost"]
+        ref_price = _price_result(base_cost, product.pricing_rule, profile,)
+        gain, discount_gain = None, None
+        reason = data["reason"]
+        if reason is None and profile is None:
+            reason = "Perfil de taxas do TikTok Shop não configurado."
+        elif reason is None and ref_price is None:
+            reason = "Produto sem regra de precificação ativa ou regra inválida."
+        elif reason is None:
+            try:
+                gain = PricingEngine.simulate(base_cost, ref_price, Decimal(0),
+                    *_profile_args(profile))["estimated_gain"]
+                discount_gain = PricingEngine.simulate(base_cost, ref_price, reference_discount,
+                    *_profile_args(profile))["estimated_gain"]
+            except ValueError as error:
+                reason = str(error)
+        rows.append({"product_id": product.id, "product_name": product.name, "sku": product.sku,
+            "status": "available" if gain is not None else "unavailable", "reason": reason,
+            "material_cost": data["material_cost"], "production_cost": data["production_cost"],
+            "total_cost": data["base_cost"], "reference_price": ref_price,
+            "standard_gain": gain, "reference_discount_percent": str(reference_discount),
+            "reference_discount_gain": discount_gain})
+    return {"items": rows, "total": total, "page": params.page, "page_size": params.page_size,
+            "total_pages": (total + params.page_size - 1) // params.page_size,
+            "has_next": params.page < (total + params.page_size - 1) // params.page_size,
+            "has_previous": params.page > 1 and total > 0}

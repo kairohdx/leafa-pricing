@@ -1,0 +1,332 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
+import { createMemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { AuthProvider, useAuth } from '../auth/AuthProvider'
+import { OperationalHome, OperationalLayout, ThemeSelect } from './OperationalLayout'
+import { ProductEditor, ProductList } from './Products'
+import { Supplies } from './Supplies'
+import { Button, CopyPrice, CurrencyInput, IntegerInput, PercentageInput, QuantityInput, useQuery } from './ui'
+import { canonicalDecimal, numericPaste } from './numbers'
+import { defaultSimulation, discountSteps, normalizeSimulation, usePreferences } from './preferences'
+
+const user = { id: 'user-1', company_id: 'company-1', username: 'ana', name: 'Ana', role: 'admin' }
+const company = { id: 'company-1', name: 'Ateliê Ana', currency: 'BRL' }
+const units = [
+  { id: '1', code: 'kg', name: 'Quilograma', symbol: 'kg', dimension_id: 'mass' },
+  { id: '2', code: 'g', name: 'Grama', symbol: 'g', dimension_id: 'mass' },
+  { id: '3', code: 'm', name: 'Metro', symbol: 'm', dimension_id: 'length' },
+]
+const material = { id: 'm1', name: 'Resina', purchase_cost: '70.00', purchase_quantity: '1.000000', purchase_unit_code: 'kg', unit_cost: '70.00', product_count: 2 }
+const stage = { id: 's1', name: 'Corte', cost_per_unit: '5.00', description: null, product_count: 1 }
+const rule = { id: 'r1', name: 'Acréscimo de 25%', strategy_key: 'markup_percent', parameters: { percentage: '25', rounding: 'none' } }
+const product = { id: 'p1', name: 'Peça artesanal', sku: 'PECA', description: null, archived_at: null,
+  pricing_rule_id: rule.id, pricing_rule: rule, materials: [{ material_id: material.id, quantity: '125', unit_code: 'g' }],
+  production_stages: [{ stage, quantity: '1' }], material_records: [material] }
+const fetchMock = vi.fn<typeof fetch>()
+const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
+const page = (items: unknown[]) => ({ items, total: items.length, page: 1, page_size: 20, total_pages: 1, has_previous: false, has_next: false })
+const preview = { total_cost: '8.75', reference_price: '10.94', estimated_gain: '0.24', effective_price: '8.21', reason: null,
+  materials: [{ material_id: material.id, cost: '8.75' }], production_stages: [{ production_stage_id: stage.id, cost: '5.00' }] }
+
+async function baseline(target: RequestInfo | URL, init?: RequestInit) {
+  const path = String(target).replace(/^.*?\/api/, '').split('?')[0]
+  if (path === '/auth/me') return json(user)
+  if (path === '/companies/me') return json(company)
+  if (path === '/units') return json(page(units))
+  if (path === '/operational/materials') return json(page([material]))
+  if (path === '/operational/production-stages') return json(page([stage]))
+  if (path === '/operational/materials/preview') return json({ unit_cost: '70.00' })
+  if (path === '/operational/products/preview') return json(preview)
+  if (path === '/operational/products/p1') return json(product)
+  if (path === '/materials' && init?.method === 'POST') return json(material, 201)
+  if (path === '/production-stages' && init?.method === 'POST') return json(stage, 201)
+  if (path === '/pricing-rules') return json(page([rule]))
+  return json(page([]))
+}
+
+function Config() {
+  const { economy, setEconomy } = usePreferences()
+  return <><ThemeSelect /><label><input type="checkbox" checked={economy} onChange={event => setEconomy(event.target.checked)} /> Modo econômico</label></>
+}
+
+function ReadyWorkspace() {
+  const { status } = useAuth()
+  return status === 'authenticated' ? <OperationalLayout /> : null
+}
+
+function mount(path: string) {
+  const router = createMemoryRouter([{ path: '*', element: <AuthProvider><Routes>
+    <Route path="/operacao" element={<ReadyWorkspace />}>
+      <Route index element={<OperationalHome />} />
+      <Route path="produtos" element={<ProductList />} />
+      <Route path="produtos/novo" element={<ProductEditor />} />
+      <Route path="produtos/:id" element={<ProductEditor />} />
+      <Route path="insumos" element={<Supplies />} />
+      <Route path="configuracoes" element={<Config />} />
+    </Route>
+    <Route index element={<h1>Administração</h1>} />
+  </Routes></AuthProvider> }], { initialEntries: [path] })
+  return render(<RouterProvider router={router} />)
+}
+
+beforeEach(() => {
+  if (!HTMLDialogElement.prototype.showModal) {
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { value(this: HTMLDialogElement) { this.setAttribute('open', '') }, configurable: true },
+      close: { value(this: HTMLDialogElement) { this.removeAttribute('open') }, configurable: true },
+    })
+  }
+  localStorage.clear()
+  fetchMock.mockReset().mockImplementation(baseline)
+  vi.stubGlobal('fetch', fetchMock)
+  sessionStorage.setItem('leafa.session', JSON.stringify({ access_token: 'local-test', expires_at: new Date(Date.now() + 60000).toISOString() }))
+})
+
+describe('inputs operacionais', () => {
+  function Fields() {
+    const [price, setPrice] = useState('')
+    const [quantity, setQuantity] = useState('')
+    const [percent, setPercent] = useState('')
+    const [number, setNumber] = useState('')
+    return <div>
+      <CurrencyInput label="Valor" value={price} onChange={setPrice} />
+      <QuantityInput label="Quantidade" value={quantity} onChange={setQuantity} />
+      <PercentageInput label="Desconto" value={percent} onChange={setPercent} />
+      <IntegerInput label="Inteiro" value={number} onChange={setNumber} max="1000" />
+      <output data-testid="values">{[price, quantity, percent, number].join('|')}</output>
+    </div>
+  }
+
+  it('aceita colagem brasileira, edição no cursor, zero, seleção e exclusão', async () => {
+    const person = userEvent.setup()
+    render(<Fields />)
+    const price = screen.getByLabelText('Valor')
+    await person.click(price)
+    fireEvent.paste(price, { clipboardData: { getData: () => 'R$ 1.250,90' } })
+    expect(screen.getByTestId('values')).toHaveTextContent('1250.90|||')
+    await person.keyboard('{End}{Backspace}5')
+    await person.tab()
+    expect(price).toHaveValue('1.250,95')
+    const quantity = screen.getByLabelText('Quantidade')
+    await person.type(quantity, '0,000001')
+    expect(screen.getByTestId('values')).toHaveTextContent('1250.95|0.000001||')
+    await person.type(screen.getByLabelText('Desconto'), '0')
+    await person.type(screen.getByLabelText('Inteiro'), '150')
+    expect(screen.getByTestId('values')).toHaveTextContent('1250.95|0.000001|0|150')
+    await person.click(quantity)
+    await person.keyboard('{Control>}a{/Control}{Backspace}')
+    expect(quantity).toHaveValue('')
+    expect(screen.getByTestId('values')).toHaveTextContent('1250.95||0|150')
+  })
+
+  it('rejeita colagens ambíguas ou precisão fora do contrato', () => {
+    expect(numericPaste('1.234', 'quantity', { scale: 6 })).toBeNull()
+    expect(numericPaste('1.234,125', 'quantity', { scale: 6 })).toBe('1234.125')
+    expect(numericPaste('25,50%', 'percentage', { scale: 6, max: '100' })).toBe('25.50')
+    expect(numericPaste('1250.90', 'currency', { scale: 2 })).toBe('1250.90')
+    expect(canonicalDecimal('0.0000001', { scale: 6 })).toBeNull()
+    expect(canonicalDecimal('0', { scale: 6, allowZero: false })).toBeNull()
+    expect(canonicalDecimal('100.000001', { scale: 6, max: '100' })).toBeNull()
+    expect(canonicalDecimal('92233720368547758.07', { scale: 2, max: '92233720368547758.07' })).toBe('92233720368547758.07')
+    expect(canonicalDecimal('92233720368547758.08', { scale: 2, max: '92233720368547758.07' })).toBeNull()
+    expect(discountSteps('0', '60', '30', '25')).toEqual(['0', '25', '30', '60'])
+    expect(discountSteps('0', '100', '1', '25')).toBeNull()
+    expect(normalizeSimulation({ startDiscount: 'erro' })).toEqual(defaultSimulation)
+  })
+
+  it('copia texto decimal e informa sucesso apenas após escrever', async () => {
+    const person = userEvent.setup()
+    const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('blocked'))
+    render(<CopyPrice value="29.99" />)
+    await person.click(screen.getByRole('button', { name: 'Copiar preço' }))
+    expect(clipboard).toHaveBeenCalledWith('29,99')
+    expect(await screen.findByRole('status')).toHaveTextContent('Preço copiado!')
+    await person.click(screen.getByRole('button', { name: 'Copiar preço' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Não foi possível copiar')
+    clipboard.mockRestore()
+  })
+})
+
+it('mantém preferências por usuário e respeita a ordem do menu', async () => {
+  const person = userEvent.setup()
+  const app = mount('/operacao/configuracoes')
+  const menu = await screen.findByRole('navigation', { name: 'Menu operacional' })
+  expect(within(menu).getAllByRole('link').map(link => link.textContent)).toEqual(['Início', 'Produtos', 'Precificação', 'Insumos', 'Configurações'])
+  await person.selectOptions(screen.getByLabelText('Tema'), 'dark')
+  await person.click(screen.getByLabelText('Modo econômico'))
+  expect(app.container.querySelector('.op')).toHaveAttribute('data-theme', 'dark')
+  expect(app.container.querySelector('.op')).toHaveAttribute('data-economy', 'true')
+  app.unmount()
+  const reopened = mount('/operacao')
+  await screen.findByRole('heading', { name: 'O que vamos fazer hoje?' })
+  expect(reopened.container.querySelector('.op')).toHaveAttribute('data-theme', 'dark')
+  expect(reopened.container.querySelector('.op')).toHaveAttribute('data-economy', 'true')
+})
+
+it('preserva o produto durante o drawer, converte consumo via API e salva a composição em uma requisição', async () => {
+  const person = userEvent.setup()
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).endsWith('/operational/products') && init?.method === 'POST') return json(product, 201)
+    return baseline(target, init)
+  })
+  mount('/operacao/produtos/novo')
+  await person.type(await screen.findByLabelText('Nome do produto'), 'Produto novo')
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  const trigger = await screen.findByRole('button', { name: 'Cadastrar material' })
+  await waitFor(() => expect(trigger).toBeEnabled())
+  await person.click(trigger)
+  const drawer = screen.getByRole('dialog', { name: 'Novo material' })
+  await person.type(within(drawer).getByLabelText('Nome do material'), 'Resina')
+  await person.type(within(drawer).getByLabelText('Quanto você pagou? (R$)'), '70')
+  await person.type(within(drawer).getByLabelText('Quantas unidades comprou?'), '1')
+  await person.selectOptions(within(drawer).getByLabelText('Unidade de medida'), 'kg')
+  await person.click(within(drawer).getByRole('button', { name: 'Salvar e adicionar' }))
+  await screen.findByText('Material salvo e adicionado ao produto.')
+  expect(trigger).toHaveFocus()
+  expect(screen.queryByRole('option', { name: 'Metro (m)' })).not.toBeInTheDocument()
+  await person.selectOptions(screen.getByLabelText('Unidade de consumo'), 'g')
+  expect(screen.getByLabelText('Quantidade utilizada')).toHaveValue('')
+  await person.type(screen.getByLabelText('Quantidade utilizada'), '125')
+  await waitFor(() => expect(fetchMock.mock.calls.some(([path, options]) =>
+    String(path).endsWith('/operational/products/preview') && JSON.parse(String(options?.body)).materials?.[0]?.unit_code === 'g'
+    && JSON.parse(String(options?.body)).materials?.[0]?.quantity === '125')).toBe(true))
+  expect(await screen.findByText('Subtotal: R$ 8,75')).toBeInTheDocument()
+  await person.click(screen.getByRole('button', { name: /^Voltar$/ }))
+  expect(screen.getByLabelText('Nome do produto')).toHaveValue('Produto novo')
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  expect(screen.getByLabelText('Quantidade utilizada')).toHaveValue('125')
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  await person.click(screen.getByRole('button', { name: 'Não tenho custos de produção' }))
+  await person.click(screen.getByRole('button', { name: 'Selecionar regra de preço' }))
+  await person.click(await screen.findByRole('button', { name: /^Acréscimo de 25%/ }))
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  await person.click(screen.getByRole('button', { name: 'Salvar produto' }))
+  expect(await screen.findByText('Produto cadastrado com sucesso.')).toBeInTheDocument()
+  const calls = fetchMock.mock.calls.filter(([path, options]) => String(path).endsWith('/operational/products') && options?.method === 'POST')
+  expect(calls).toHaveLength(1)
+  expect(JSON.parse(String(calls[0][1]?.body))).toEqual({ name: 'Produto novo', sku: null, description: null, pricing_rule_id: 'r1',
+    materials: [{ material_id: 'm1', quantity: '125', unit_code: 'g' }], production_stages: [] })
+})
+
+it('mantém a composição ao duplicar, limpa o SKU e protege a saída', async () => {
+  const person = userEvent.setup()
+  mount('/operacao/produtos/novo?duplicar=p1')
+  expect(await screen.findByLabelText('Nome do produto')).toHaveValue(product.name)
+  expect(screen.getByLabelText('Código ou SKU (opcional)')).toHaveValue('')
+  await person.type(screen.getByLabelText('Código ou SKU (opcional)'), 'COPIA')
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  expect(screen.getByLabelText('Quantidade utilizada')).toHaveValue('125')
+  expect(screen.getByLabelText('Unidade de consumo')).toHaveValue('g')
+  await person.click(screen.getByRole('link', { name: 'Cancelar' }))
+  const confirmation = await screen.findByRole('dialog', { name: 'Alterações não salvas' })
+  await person.click(within(confirmation).getByRole('button', { name: 'Continuar editando' }))
+  expect(screen.getByLabelText('Quantidade utilizada')).toHaveValue('125')
+  await person.click(screen.getByRole('link', { name: 'Cancelar' }))
+  await person.click(within(screen.getByRole('dialog', { name: 'Alterações não salvas' })).getByRole('button', { name: 'Sair sem salvar' }))
+  expect(await screen.findByRole('heading', { name: 'Meus produtos' })).toBeInTheDocument()
+  expect(fetchMock.mock.calls.some(([path, options]) => String(path).endsWith('/operational/products') && options?.method === 'POST')).toBe(false)
+})
+
+it('preserva o formulário e as opções ao falhar o cadastro interno', async () => {
+  const person = userEvent.setup()
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).endsWith('/production-stages') && init?.method === 'POST') return json({}, 409)
+    return baseline(target, init)
+  })
+  mount('/operacao/produtos/novo')
+  await person.type(await screen.findByLabelText('Nome do produto'), 'Produto com etapa')
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  await person.click(screen.getByRole('button', { name: 'Cadastrar etapa de produção' }))
+  const drawer = screen.getByRole('dialog', { name: 'Nova etapa de produção' })
+  await person.type(within(drawer).getByLabelText('Nome da etapa'), 'Corte')
+  await person.type(within(drawer).getByLabelText('Custo por unidade (R$)'), '5')
+  await person.click(within(drawer).getByRole('button', { name: 'Salvar e adicionar' }))
+  expect(await within(drawer).findByRole('alert')).toHaveTextContent('Já existe uma etapa')
+  expect(within(drawer).getByLabelText('Nome da etapa')).toHaveValue('Corte')
+  fireEvent(drawer, new Event('cancel', { cancelable: true }))
+  await person.click(within(drawer).getByRole('button', { name: 'Continuar editando' }))
+  expect(within(drawer).getByLabelText('Nome da etapa')).toHaveValue('Corte')
+  await person.click(within(drawer).getByRole('button', { name: 'Cancelar' }))
+  await person.click(within(drawer).getByRole('button', { name: 'Sair sem salvar' }))
+  expect(screen.getByRole('button', { name: 'Não tenho custos de produção' })).toBeInTheDocument()
+})
+
+it('só busca ao enviar no modo econômico e usa paginação de dez itens', async () => {
+  const person = userEvent.setup()
+  localStorage.setItem('leafa.operational.economy.' + user.id, 'true')
+  mount('/operacao/produtos')
+  expect(await screen.findByText('Você ainda não cadastrou nenhum produto.')).toBeInTheDocument()
+  await person.type(screen.getByLabelText('Buscar produtos'), 'Camiseta')
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/operational/products?'))).toHaveLength(1)
+  await person.keyboard('{Enter}')
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => /page_size=10&search=Camiseta/.test(String(url)))).toBe(true))
+  expect(await screen.findByText('Não encontramos produtos com esse nome ou código.')).toBeInTheDocument()
+})
+
+it('exige confirmação antes de alterar o custo compartilhado', async () => {
+  const person = userEvent.setup()
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).endsWith('/materials/m1') && init?.method === 'PATCH') return json({ ...material, purchase_cost: '80.00' })
+    return baseline(target, init)
+  })
+  mount('/operacao/insumos')
+  await person.click(await screen.findByRole('button', { name: 'Editar Resina' }))
+  const drawer = screen.getByRole('dialog', { name: 'Editar material' })
+  const price = within(drawer).getByLabelText('Valor da compra (R$)')
+  await person.clear(price)
+  await person.type(price, '80')
+  await person.click(within(drawer).getByRole('button', { name: 'Salvar alterações' }))
+  const confirmation = await screen.findByRole('dialog', { name: 'Atualizar custo do material' })
+  expect(within(confirmation).getByText('Esta alteração afeta 2 produtos.')).toBeInTheDocument()
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
+  await person.click(within(confirmation).getByRole('button', { name: 'Atualizar custo' }))
+  expect(await screen.findByText('Alterações salvas.')).toBeInTheDocument()
+  const update = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')
+  expect(JSON.parse(String(update?.[1]?.body)).purchase_cost).toBe('80')
+})
+
+it('oculta cadastro para operador e protege entrada direta do editor', async () => {
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).endsWith('/auth/me')) return json({ ...user, role: 'operator' })
+    return baseline(target, init)
+  })
+  const view = mount('/operacao')
+  await screen.findByRole('link', { name: /Consultar preços/ })
+  expect(screen.queryByRole('link', { name: /Cadastrar produto/ })).not.toBeInTheDocument()
+  view.unmount()
+  mount('/operacao/produtos/novo')
+  expect(await screen.findByRole('heading', { name: 'Acesso restrito' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Continuar' })).not.toBeInTheDocument()
+})
+
+it('cancela consultas anteriores e ignora uma resposta tardia', async () => {
+  const person = userEvent.setup()
+  const requests = new Map<string, { send: (value: Response) => void; signal: AbortSignal | null | undefined }>()
+  fetchMock.mockImplementation(async (target, options) => {
+    const path = String(target)
+    if (path.includes('/operational/delayed?')) {
+      return new Promise<Response>(send => { requests.set(path.split('=').pop()!, { send, signal: options?.signal }) })
+    }
+    return baseline(target, options)
+  })
+
+  function Delayed() {
+    const { status } = useAuth()
+    const [value, select] = useState('one')
+    const query = useQuery<{ label: string }>('/operational/delayed?value=' + value)
+    if (status !== 'authenticated') return null
+    return <><Button onClick={() => select('two')}>Atualizar</Button>{query.data && <output>{query.data.label}</output>}</>
+  }
+  render(<AuthProvider><Delayed /></AuthProvider>)
+  await waitFor(() => expect(requests.has('one')).toBe(true))
+  await person.click(screen.getByRole('button', { name: 'Atualizar' }))
+  await waitFor(() => expect(requests.has('two')).toBe(true))
+  expect(requests.get('one')!.signal?.aborted).toBe(true)
+  await act(async () => { requests.get('two')!.send(json({ label: 'Resposta atual' })) })
+  await act(async () => { requests.get('one')!.send(json({ label: 'Resposta antiga' })) })
+  expect(screen.getByText('Resposta atual')).toBeInTheDocument()
+  expect(screen.queryByText('Resposta antiga')).not.toBeInTheDocument()
+})

@@ -23,11 +23,13 @@ class ProductCreate(Schema):
     name: Name
     sku: Annotated[str, Field(min_length=1, max_length=60)] | None = None
     description: str | None = None
+    pricing_rule_id: UUID | None = None
 
 class ProductUpdate(Patch):
     name: Name | None = None
     sku: Annotated[str, Field(min_length=1, max_length=60)] | None = Field(default=None, json_schema_extra={"nullable": True})
     description: str | None = Field(default=None, json_schema_extra={"nullable": True})
+    pricing_rule_id: UUID | None = Field(default=None, json_schema_extra={"nullable": True})
 
 class ProductSummary(ProductCreate, TenantRead):
     archived_at: AwareDatetime | None = None

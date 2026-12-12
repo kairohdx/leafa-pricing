@@ -9,14 +9,17 @@ from app.db.types import ScaledDecimal
 
 if TYPE_CHECKING:
     from app.modules.production.models import ProductProductionStage
+    from app.modules.pricing.models import PricingRule
 
 
 class Product(TenantMixin, ArchiveMixin, TimestampMixin, Base):
     __tablename__ = "products"
-    __table_args__ = (tenant_key("products"), UniqueConstraint("company_id", "sku"), Index("ix_products_company_name", "company_id", "name"))
+    __table_args__ = (tenant_key("products"), tenant_fk("pricing_rule_id", "pricing_rules"), UniqueConstraint("company_id", "sku"), Index("ix_products_company_name", "company_id", "name"))
     name: Mapped[str] = mapped_column(String(180))
     sku: Mapped[str | None] = mapped_column(String(60))
     description: Mapped[str | None] = mapped_column(Text)
+    pricing_rule_id: Mapped[UUID | None] = mapped_column(index=True)
+    pricing_rule: Mapped["PricingRule | None"] = relationship()
     materials: Mapped[list["ProductMaterial"]] = relationship(back_populates="product", cascade="all, delete-orphan")
     production_stages: Mapped[list["ProductProductionStage"]] = relationship(
         back_populates="product", cascade="all, delete-orphan", order_by="ProductProductionStage.created_at")

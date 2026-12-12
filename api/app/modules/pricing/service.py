@@ -8,7 +8,11 @@ from app.modules.audit.models import AuditEvent
 from app.modules.companies.models import Company
 from app.modules.pricing.models import PricingRule
 from app.modules.pricing.schemas import PricingRuleRead
-from app.modules.pricing.engine import validate
+from app.modules.pricing.engine import validate, decimal
+from app.modules.pricing.commercial import (
+    fee_profile,
+    calculate_with_profile,
+)
 
 
 def validate_rule(strategy, parameters):
@@ -102,3 +106,20 @@ def archive(db, auth, rule_id, archived, request_id):
     db.commit()
     db.refresh(rule)
     return rule
+
+
+def preview(db, auth, data):
+    profile = fee_profile(db, auth)
+
+    cost = (
+        decimal(data.base_cost)
+        if data.base_cost is not None
+        else None
+    )
+
+    return calculate_with_profile(
+        cost,
+        data.strategy_key,
+        data.parameters,
+        profile,
+    )
