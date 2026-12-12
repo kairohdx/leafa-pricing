@@ -8,6 +8,7 @@ from app.modules.pricing.domain import (
     FeeBand,
     FeeProfile,
     FixedAdditionParameters,
+    FixedGainParameters,
     ManualMarginFeesParameters,
     MarkupFeesParameters,
     MarkupPercentParameters,
@@ -153,6 +154,15 @@ def parse_strategy_parameters(
         _require_parameter_keys(data, {"addition"}, {"rounding"})
         return FixedAdditionParameters(
             addition=decimal(data["addition"]),
+            rounding=validate_rounding_policy(
+                data.get("rounding", "none")
+            ),
+        )
+
+    if strategy == "fixed_gain":
+        _require_parameter_keys(data, {"gain"}, {"rounding"})
+        return FixedGainParameters(
+            gain=decimal(data["gain"]),
             rounding=validate_rounding_policy(
                 data.get("rounding", "none")
             ),

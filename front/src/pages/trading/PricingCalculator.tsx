@@ -13,6 +13,7 @@ export const strategies = {
   markup_fees: { name: 'Markup com taxas comerciais', description: 'Adicione um percentual ao custo total. As taxas obrigatórias do perfil comercial são incluídas automaticamente.' },
   cost_multiplier: { name: 'Multiplicar o custo', description: 'Ex.: vender por 2,5 vezes o custo.' },
   fixed_addition: { name: 'Acréscimo fixo', description: 'Adicione sempre o mesmo valor ao custo.' },
+  fixed_gain: { name: 'Ganho fixo por unidade', description: 'Informe quanto deseja ganhar por unidade. O preço considera o custo do produto e as taxas obrigatórias do perfil comercial.' },
 } satisfies Record<StrategyKey, { name: string; description: string }>
 
 export function isStrategyKey(key: string): key is StrategyKey {
@@ -31,7 +32,7 @@ export function strategyName(key: string) {
   return isStrategyKey(key) ? strategies[key].name : 'Configuração antiga — escolha uma estratégia para calcular'
 }
 
-export type ParameterKey = 'percentage' | 'margin' | 'fees' | 'fixed_cost' | 'multiplier' | 'addition'
+export type ParameterKey = 'percentage' | 'margin' | 'fees' | 'fixed_cost' | 'multiplier' | 'addition' | 'gain'
 export type ParameterField = { key: ParameterKey; label: string; kind: 'percentage' | 'money' | 'number'; value: string }
 
 export function createRuleConfiguration(strategy_key: StrategyKey, markup = '0'): RuleConfiguration {
@@ -48,6 +49,8 @@ export function createRuleConfiguration(strategy_key: StrategyKey, markup = '0')
       return { strategy_key, parameters: { multiplier: '1', rounding: 'none' } }
     case 'fixed_addition':
       return { strategy_key, parameters: { addition: '0', rounding: 'none' } }
+    case 'fixed_gain':
+      return { strategy_key, parameters: { gain: '0', rounding: 'none' } }
   }
 }
 
@@ -83,6 +86,8 @@ export function configurationFields(configuration: RuleConfiguration): Parameter
       return [{ key: 'multiplier', label: 'Multiplicador', kind: 'number', value: configuration.parameters.multiplier }]
     case 'fixed_addition':
       return [{ key: 'addition', label: 'Valor adicional', kind: 'money', value: configuration.parameters.addition }]
+    case 'fixed_gain':
+      return [{ key: 'gain', label: 'Quanto deseja ganhar por unidade? (R$)', kind: 'money', value: configuration.parameters.gain }]
   }
 }
 
@@ -108,6 +113,8 @@ export function updateConfigurationField(configuration: RuleConfiguration, key: 
       return key === 'multiplier' ? { ...configuration, parameters: { ...configuration.parameters, multiplier: value } } : configuration
     case 'fixed_addition':
       return key === 'addition' ? { ...configuration, parameters: { ...configuration.parameters, addition: value } } : configuration
+    case 'fixed_gain':
+      return key === 'gain' ? { ...configuration, parameters: { ...configuration.parameters, gain: value } } : configuration
   }
 }
 
@@ -127,6 +134,8 @@ export function updateConfigurationRounding(configuration: RuleConfiguration, ro
     case 'cost_multiplier':
       return { ...configuration, parameters: { ...configuration.parameters, rounding } }
     case 'fixed_addition':
+      return { ...configuration, parameters: { ...configuration.parameters, rounding } }
+    case 'fixed_gain':
       return { ...configuration, parameters: { ...configuration.parameters, rounding } }
   }
 }

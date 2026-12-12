@@ -10,6 +10,7 @@ from app.modules.pricing.domain import (
     CostMultiplierParameters,
     FeeBandBounds,
     FeeProfile,
+    FixedGainParameters,
     GoalType,
     ManualMarginFeesParameters,
     MaximumDiscountAvailable,
@@ -84,6 +85,64 @@ class PricingEngine:
         # Calculated costs can have more decimal places than user input.
         if not isinstance(cost, Decimal) or not cost.is_finite() or cost < 0:
             raise ValueError("Custo-base inválido.")
+        if isinstance(parameters, FixedGainParameters):
+            if profile is None:
+                return UnavailablePricingResult(
+                    base_cost=cost,
+                    parameters=parameters,
+                    reason="Perfil comercial indisponível.",
+                )
+            if cost > MAX_MONEY:
+                return UnavailablePricingResult(
+                    base_cost=cost,
+                    parameters=parameters,
+                    reason="Cálculo excede o limite monetário.",
+                )
+
+            raw = PricingEngine.minimum_announced_price(
+                cost, Decimal(0), "fixed", parameters.gain, profile,
+            )
+            if isinstance(raw, MinimumPriceUnavailable):
+                return UnavailablePricingResult(
+                    base_cost=cost,
+                    parameters=parameters,
+                    reason=raw.reason,
+                )
+            final = raw if policy == "none" else PricingEngine.minimum_announced_price(
+                cost, Decimal(0), "fixed", parameters.gain, profile,
+                rounding=policy,
+            )
+            if isinstance(final, MinimumPriceUnavailable):
+                return UnavailablePricingResult(
+                    base_cost=cost,
+                    parameters=parameters,
+                    reason=final.reason,
+                )
+
+            settlement = final.regular.settlement
+            fees = money_round(settlement.total_fees)
+            total_cost = cost + fees
+            with localcontext() as context:
+                context.prec = 60
+                price = final.announced_price
+                gain = settlement.estimated_gain
+                return AvailablePricingResult(
+                    base_cost=cost,
+                    parameters=parameters,
+                    price_before_adjustment=raw.announced_price,
+                    suggested_price=price,
+                    adjustment=price - raw.announced_price,
+                    details=CommercialPricingDetails(
+                        rounding=policy,
+                        fees_amount=fees,
+                        total_cost=total_cost,
+                        estimated_gain=gain,
+                        target_gain=final.target_gain,
+                        resulting_margin_percent=(gain / price * 100 if price else None),
+                        resulting_markup_percent=(gain / total_cost * 100 if total_cost else None),
+                        fee_band=settlement.fee_band,
+                    ),
+                )
         if isinstance(
             parameters,
             (MarkupFeesParameters, ProfileMarginFeesParameters),

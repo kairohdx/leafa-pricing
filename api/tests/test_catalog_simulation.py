@@ -92,6 +92,34 @@ def test_catalog_summary_is_dynamic_and_returns_each_product(catalog):
     assert row["reference_discount_gain"] == "-6.03"
 
 
+def test_fixed_gain_rule_reference_and_discount_target_stay_fixed(catalog):
+    client, admin, _ = catalog
+    product, _, _ = setup_simulation(client, admin)
+    rule = client.post("/pricing-rules", headers=admin, json={
+        "name": "Ganho fixo", "strategy_key": "fixed_gain", "parameters": {"gain": "4.00"},
+    }).json()
+    assert client.patch(f"/products/{product['id']}", headers=admin,
+                        json={"pricing_rule_id": rule["id"]}).status_code == 200
+
+    result = client.post("/catalog-simulation/preview", headers=admin, json={
+        "products": [{"product_id": product["id"]}], "discounts": ["0", "25"],
+        "use_rule_target": True,
+    })
+    assert result.status_code == 200, result.text
+    item = result.json()["items"][0]
+    assert item["reference_price"] == "23.33"
+    assert item["target_gain"] == "4.00"
+    assert item["scenarios"][0]["meets_target"] is True
+    assert item["scenarios"][1]["meets_target"] is False
+
+    override = client.post("/catalog-simulation/preview", headers=admin, json={
+        "products": [{"product_id": product["id"]}], "discounts": ["0"],
+        "pricing_override": {"strategy_key": "fixed_gain", "parameters": {"gain": "5"}},
+    })
+    assert override.status_code == 200, override.text
+    assert override.json()["items"][0]["override_price"] == "24.44"
+
+
 def test_catalog_simulation_uses_bounded_queries_for_product_batches(catalog):
     client, admin, _ = catalog
     first, _, _ = setup_simulation(client, admin)

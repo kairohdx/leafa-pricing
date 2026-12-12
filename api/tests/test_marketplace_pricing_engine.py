@@ -6,10 +6,13 @@ from app.modules.pricing.domain import (
     ConditionalExpense,
     FeeBand,
     FeeProfile,
+    AvailablePricingResult,
+    UnavailablePricingResult,
     MaximumDiscountAvailable,
     MinimumPriceAvailable,
 )
 from app.modules.pricing.engine import PricingEngine
+from app.modules.pricing.validation import parse_strategy_parameters
 from app.modules.pricing.solver import effective_price
 
 
@@ -87,6 +90,97 @@ def test_solver_checks_every_band_when_profit_is_not_monotonic_across_threshold(
     limit = PricingEngine.maximum_discount(D("100"), D("0"), "fixed", D("45"), discontinuous)
     assert isinstance(limit, MaximumDiscountAvailable)
     assert limit.simulation.settlement.estimated_gain >= D("45")
+
+
+def test_fixed_gain_strategy_matches_requested_example_and_is_minimal():
+    profile = FeeProfile((FeeBand(D("0"), None, D("10"), D("4")),))
+    parameters = parse_strategy_parameters("fixed_gain", {"gain": "2.50"})
+    result = PricingEngine.calculate(D("12"), parameters, profile=profile)
+
+    assert isinstance(result, AvailablePricingResult)
+    assert result.suggested_price == D("20.56")
+    assert result.details.target_gain == D("2.50")
+    assert result.details.estimated_gain == D("2.50")
+    assert PricingEngine.simulate(D("12"), D("20.55"), D("0"), profile).settlement.estimated_gain < D("2.50")
+
+
+def test_fixed_gain_allows_zero_and_uses_percentage_cap_and_fixed_fees():
+    profile = FeeProfile(
+        (FeeBand(D("0"), None, D("8"), D("2")),),
+        mandatory_percent=D("5"),
+        mandatory_fixed_fee=D("3"),
+        mandatory_percent_cap=D("1"),
+    )
+    parameters = parse_strategy_parameters("fixed_gain", {"gain": "0"})
+    result = PricingEngine.calculate(D("12"), parameters, profile=profile)
+
+    assert isinstance(result, AvailablePricingResult)
+    assert result.details.estimated_gain >= 0
+    settlement = PricingEngine.simulate(D("12"), result.suggested_price, D("0"), profile).settlement
+    assert settlement.mandatory_percent_fee <= D("1")
+    assert settlement.mandatory_fixed_fee == D("3")
+    assert settlement.estimated_gain >= 0
+    previous = PricingEngine.simulate(D("12"), result.suggested_price - D("0.01"), D("0"), profile)
+    assert previous.settlement.estimated_gain < 0
+
+
+def test_fixed_gain_crosses_fee_band_and_respects_commercial_rounding():
+    profile = FeeProfile((
+        FeeBand(D("0"), D("50"), D("10"), D("4")),
+        FeeBand(D("50"), None, D("6"), D("6")),
+    ))
+    parameters = parse_strategy_parameters("fixed_gain", {"gain": "45", "rounding": "ending_90"})
+    result = PricingEngine.calculate(D("0"), parameters, profile=profile)
+
+    assert isinstance(result, AvailablePricingResult)
+    assert result.suggested_price >= D("50")
+    assert result.suggested_price % D("1") == D("0.90")
+    settled = PricingEngine.simulate(D("0"), result.suggested_price, D("0"), profile)
+    assert settled.settlement.estimated_gain >= D("45")
+    previous_allowed = PricingEngine.simulate(D("0"), result.suggested_price - D("1"), D("0"), profile)
+    assert previous_allowed.settlement.estimated_gain < D("45")
+
+
+def test_fixed_gain_unavailable_without_profile_or_when_target_exceeds_money_limit():
+    parameters = parse_strategy_parameters("fixed_gain", {"gain": "2.50"})
+    assert isinstance(PricingEngine.calculate(D("12"), parameters), UnavailablePricingResult)
+    huge = parse_strategy_parameters("fixed_gain", {"gain": "92233720368547758.07"})
+    assert isinstance(PricingEngine.calculate(D("1"), huge, profile=PROFILE), UnavailablePricingResult)
+
+
+@pytest.mark.parametrize("rounding,expected,previous_step", [
+    ("none", "12.10", "0.01"),
+    ("integer", "13.00", "1.00"),
+    ("ending_90", "12.90", "1.00"),
+    ("ending_99", "12.99", "1.00"),
+])
+def test_fixed_gain_rounding_keeps_minimal_price_meeting_target(rounding, expected, previous_step):
+    profile = FeeProfile((FeeBand(D("0"), None, D("0"), D("0")),))
+    parameters = parse_strategy_parameters("fixed_gain", {"gain": "2.10", "rounding": rounding})
+    result = PricingEngine.calculate(D("10"), parameters, profile=profile)
+
+    assert isinstance(result, AvailablePricingResult)
+    assert result.suggested_price == D(expected)
+    prior = PricingEngine.simulate(D("10"), result.suggested_price - D(previous_step), D("0"), profile)
+    assert prior.settlement.estimated_gain < D("2.10")
+
+
+def test_fixed_gain_reference_reprices_when_costs_or_profile_rates_change():
+    no_fees = FeeProfile((FeeBand(D("0"), None, D("0"), D("0")),))
+    parameters = parse_strategy_parameters("fixed_gain", {"gain": "2"})
+    first = PricingEngine.calculate(D("10"), parameters, profile=no_fees)
+    changed_cost = PricingEngine.calculate(D("11"), parameters, profile=no_fees)
+    changed_fees = PricingEngine.calculate(
+        D("10"), parameters,
+        profile=FeeProfile((FeeBand(D("0"), None, D("10"), D("1")),)),
+    )
+
+    assert isinstance(first, AvailablePricingResult)
+    assert isinstance(changed_cost, AvailablePricingResult)
+    assert isinstance(changed_fees, AvailablePricingResult)
+    assert (first.suggested_price, changed_cost.suggested_price, changed_fees.suggested_price) == (
+        D("12.00"), D("13.00"), D("14.44"),
+    )
 
 
 @pytest.mark.parametrize("discount", ["-1", "100.000001", "NaN"])

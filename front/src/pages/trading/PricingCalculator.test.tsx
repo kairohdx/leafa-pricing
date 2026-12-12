@@ -28,12 +28,12 @@ it('envia decimais ao backend e exibe o resultado retornado pelo motor', async (
   await waitFor(() => expect(JSON.parse(api.mock.calls.at(-1)![1].body).base_cost).toBe('0.15'))
 })
 
-it('oferece as seis estratégias e troca entre origem manual e perfil sem conservar taxas manuais', async () => {
+it('oferece as sete estratégias e troca entre origem manual e perfil sem conservar taxas manuais', async () => {
   render(<ConfigurationEditor initial={{
     strategy_key: 'margin_fees',
     parameters: { fee_source: 'manual', margin: '20', fees: '15', fixed_cost: '3', rounding: 'ending_99' },
   }} />)
-  expect(screen.getAllByRole('button')).toHaveLength(6)
+  expect(screen.getAllByRole('button')).toHaveLength(7)
   expect(screen.getByLabelText('Taxas/comissões (%)')).toBeInTheDocument()
   await userEvent.selectOptions(screen.getByLabelText('Origem das taxas'), 'profile')
   expect(screen.queryByLabelText('Taxas/comissões (%)')).not.toBeInTheDocument()
@@ -53,6 +53,24 @@ it('oferece as seis estratégias e troca entre origem manual e perfil sem conser
   expect(JSON.parse(screen.getByTestId('configuration').textContent || '')).toEqual({
     strategy_key: 'markup_fees',
     parameters: { percentage: '0', rounding: 'none' },
+  })
+})
+
+it('configura ganho fixo por unidade e o envia ao motor sem calcular preço no frontend', async () => {
+  render(<ConfigurationEditor initial={createRuleConfiguration('markup_percent')} />)
+  await userEvent.click(screen.getByRole('button', { name: /Ganho fixo por unidade/ }))
+  expect(screen.getByLabelText('Quanto deseja ganhar por unidade? (R$)')).toHaveValue('0,00')
+  await userEvent.clear(screen.getByLabelText('Quanto deseja ganhar por unidade? (R$)'))
+  await userEvent.type(screen.getByLabelText('Quanto deseja ganhar por unidade? (R$)'), '2,50')
+  expect(JSON.parse(screen.getByTestId('configuration').textContent || '')).toEqual({
+    strategy_key: 'fixed_gain', parameters: { gain: '2.50', rounding: 'none' },
+  })
+  render(<RuleSimulator configuration={{
+    strategy_key: 'fixed_gain', parameters: { gain: '2.50', rounding: 'ending_90' },
+  }} />)
+  await waitFor(() => expect(api).toHaveBeenCalled())
+  expect(JSON.parse(api.mock.calls.at(-1)![1].body)).toEqual({
+    strategy_key: 'fixed_gain', parameters: { gain: '2.50', rounding: 'ending_90' }, base_cost: '100',
   })
 })
 

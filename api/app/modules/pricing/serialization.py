@@ -8,6 +8,7 @@ from app.modules.pricing.domain import (
     CostMultiplierParameters,
     FeeBandBounds,
     FixedAdditionParameters,
+    FixedGainParameters,
     ManualMarginFeesParameters,
     MarkupFeesParameters,
     MarkupPercentParameters,
@@ -56,6 +57,8 @@ def serialize_strategy_parameters(
             serialized = {"multiplier": str(multiplier)}
         case FixedAdditionParameters(addition=addition, rounding=rounding):
             serialized = {"addition": str(addition)}
+        case FixedGainParameters(gain=gain, rounding=rounding):
+            serialized = {"gain": str(gain)}
     serialized["rounding"] = rounding
     return serialized
 

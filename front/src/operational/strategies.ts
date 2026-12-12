@@ -34,6 +34,11 @@ export const operationalStrategies: Record<StrategyKey, StrategyPresentation> = 
     description: 'Soma um valor fixo ao custo produtivo. As taxas comerciais não entram na formação desse preço.',
     example: 'Com custo produtivo de R$ 100 e acréscimo fixo de R$ 25, o preço antes do arredondamento é R$ 125.',
   },
+  fixed_gain: {
+    name: 'Ganho fixo por unidade',
+    description: 'O preço considera o custo do produto, as taxas obrigatórias do perfil comercial e o ganho que você deseja por unidade.',
+    example: 'Com custo de R$ 12,00, comissão de 10%, tarifa fixa de R$ 4,00 e ganho desejado de R$ 2,50, o preço é R$ 20,56.',
+  },
 }
 
 export function strategyName(key: string) {
@@ -55,6 +60,7 @@ export function strategyExample(configuration: RuleConfiguration) {
 }
 
 export function strategyFieldLabel(strategy: StrategyKey, key: string, fallback: string) {
+  if (strategy === 'fixed_gain' && key === 'gain') return 'Quanto deseja ganhar por unidade? (R$)'
   if (strategy === 'markup_percent' && (key === 'percentage' || fallback === 'Acréscimo (%)')) return 'Acréscimo sobre custo produtivo (%)'
   if (strategy === 'markup_fees' && (key === 'percentage' || fallback === 'Markup sobre custo (%)')) return 'Acréscimo sobre custo total (%)'
   return fallback

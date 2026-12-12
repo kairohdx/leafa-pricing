@@ -202,6 +202,45 @@ def test_rule_validation_preview_and_legacy_compatibility(catalog):
     assert "desconhecida" in response.json()["pricing_snapshot"]["calculation"]["lines"][0]["pricing"]["reason"]
 
 
+def test_fixed_gain_preview_persistence_versioning_and_sales_snapshot(catalog):
+    client, admin, _ = catalog
+    profile = client.post("/marketplace-fee-profiles", headers=admin, json={"bands": [
+        {"minimum_price": "0", "maximum_price": "50", "commission_percent": "10", "fixed_fee": "4"},
+        {"minimum_price": "50", "maximum_price": None, "commission_percent": "6", "fixed_fee": "6"},
+    ]})
+    assert profile.status_code == 201, profile.text
+
+    preview = client.post("/pricing-rules/preview", headers=admin, json={
+        "strategy_key": "fixed_gain", "parameters": {"gain": "2.50"}, "base_cost": "12.00",
+    })
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["suggested_price"] == "20.56"
+    assert preview.json()["details"]["target_gain"] == "2.50"
+
+    _, _, product, _ = setup_product(client, admin)
+    rule = client.post("/pricing-rules", headers=admin, json={
+        "name": "Ganho fixo", "strategy_key": "fixed_gain", "parameters": {"gain": "4.50"},
+    })
+    assert rule.status_code == 201, rule.text
+    assert rule.json()["parameters"] == {"gain": "4.50", "rounding": "none"}
+
+    line = {"kind": "product", "product_id": product["id"], "quantity": "1"}
+    created = sale(client, admin, [line], pricing_rule_id=rule.json()["id"]).json()
+    snapshot = created["pricing_snapshot"]
+    assert snapshot["rule"]["strategy_key"] == "fixed_gain"
+    assert snapshot["rule"]["parameters"] == {"gain": "4.50", "rounding": "none"}
+    assert snapshot["rule"]["version"] == 1
+
+    updated = client.patch(f"/pricing-rules/{rule.json()['id']}", headers=admin, json={
+        "expected_version": 1, "parameters": {"gain": "6.00"},
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["version"] == 2
+    assert updated.json()["parameters"]["gain"] == "6.00"
+    historical = client.patch(f"/sales/{created['id']}", headers=admin, json={"description": "Histórico"}).json()
+    assert historical["pricing_snapshot"] == snapshot
+
+
 def test_rule_change_uses_captured_costs_and_line_replacement_refreshes(catalog):
     client, admin, _ = catalog
     mat, _, product, rule = setup_product(client, admin)

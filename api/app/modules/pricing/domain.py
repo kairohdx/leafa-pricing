@@ -19,6 +19,7 @@ StrategyKey = Literal[
     "markup_fees",
     "cost_multiplier",
     "fixed_addition",
+    "fixed_gain",
 ]
 
 CommercialStrategy = Literal[
@@ -242,6 +243,16 @@ class FixedAdditionParameters:
         validate_rounding_policy(self.rounding)
 
 
+@dataclass(frozen=True, slots=True)
+class FixedGainParameters:
+    gain: Decimal
+    rounding: RoundingPolicy = "none"
+
+    def __post_init__(self) -> None:
+        _require_decimal(self.gain, "gain")
+        validate_rounding_policy(self.rounding)
+
+
 StrategyParameters = (
     MarkupPercentParameters
     | TargetMarginParameters
@@ -250,6 +261,7 @@ StrategyParameters = (
     | MarkupFeesParameters
     | CostMultiplierParameters
     | FixedAdditionParameters
+    | FixedGainParameters
 )
 
 
@@ -266,6 +278,8 @@ def strategy_key_for(parameters: StrategyParameters) -> StrategyKey:
         return "cost_multiplier"
     if isinstance(parameters, FixedAdditionParameters):
         return "fixed_addition"
+    if isinstance(parameters, FixedGainParameters):
+        return "fixed_gain"
     raise ValueError("Parâmetros de precificação inválidos.")
 
 
