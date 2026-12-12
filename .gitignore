@@ -16,6 +16,6 @@ playwright-report/
 test-results/
 *_temp*
 *.dump
-api/.test_tmp/*
+.test_tmp/
 doc/feat-03-entrega.md
 feat-03-ux-operacional-v2.md

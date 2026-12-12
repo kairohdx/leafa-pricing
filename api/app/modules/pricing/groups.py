@@ -7,10 +7,16 @@ from sqlalchemy import Uuid, bindparam, select, text
 from sqlalchemy.orm import selectinload
 
 from app.core.dependencies import tenant_statement
-from app.modules.pricing.catalog_simulation import _price_result, _profile_args, fee_profile
+from app.modules.pricing.catalog_simulation import _price_result
 from app.modules.pricing.costs import product_costs
+from app.modules.pricing.commercial import (
+    fee_profile,
+    to_domain_profile,
+)
+from app.modules.pricing.domain import ConditionalExpense
 from app.modules.pricing.engine import PricingEngine
 from app.modules.products.models import Product
+from app.modules.pricing.validation import parse_conditional_expense
 
 
 def _ctes(dialect):
@@ -127,8 +133,16 @@ def list_groups(db, auth, query):
         tenant_statement(Product, auth).where(Product.id.in_(ids)).options(selectinload(Product.pricing_rule))
     )} if ids else {}
     costs = product_costs(db, auth, list(products.values()))
-    profile = fee_profile(db, auth)
-    expenses = [expense.model_dump() for expense in query.expenses]
+    profile_record = fee_profile(db, auth)
+    profile = (
+        to_domain_profile(profile_record)
+        if profile_record is not None
+        else None
+    )
+    expenses: tuple[ConditionalExpense, ...] = tuple(
+        parse_conditional_expense(expense.model_dump())
+        for expense in query.expenses
+    )
     items = []
     for row in rows:
         product = products.get(UUID(row.representative)) if row.representative else None
@@ -147,7 +161,7 @@ def list_groups(db, auth, query):
                 reason = "Configure as taxas da sua loja para calcular o ganho estimado por venda."
             else:
                 try:
-                    gain = PricingEngine.simulate(base, price, query.discount, *_profile_args(profile),
+                    gain = PricingEngine.simulate(base, price, query.discount, profile,
                                                   conditional_expenses=expenses)["gain_after_all_conditional_expenses"]
                 except ValueError as error:
                     reason = str(error)
@@ -156,7 +170,7 @@ def list_groups(db, auth, query):
                           product_count=row.product_count, total_cost=cost["base_cost"], reference_price=price,
                           estimated_gain=gain, reason=reason))
     return dict(items=items, total=rows[0].group_total, total_products=rows[0].total_products,
-                page=query.page, page_size=query.page_size, marketplace_profile_id=profile.id if profile else None,
+                page=query.page, page_size=query.page_size, marketplace_profile_id=profile_record.id if profile_record else None,
                 discount=query.discount)
 
 

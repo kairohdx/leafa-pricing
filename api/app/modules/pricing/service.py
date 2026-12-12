@@ -8,10 +8,12 @@ from app.modules.audit.models import AuditEvent
 from app.modules.companies.models import Company
 from app.modules.pricing.models import PricingRule
 from app.modules.pricing.schemas import PricingRuleRead
-from app.modules.pricing.engine import validate, decimal
+from app.modules.pricing.engine import validate
+from app.modules.pricing.money import decimal
 from app.modules.pricing.commercial import (
     fee_profile,
     calculate_with_profile,
+    to_domain_profile,
 )
 
 
@@ -109,7 +111,12 @@ def archive(db, auth, rule_id, archived, request_id):
 
 
 def preview(db, auth, data):
-    profile = fee_profile(db, auth)
+    profile_record = fee_profile(db, auth)
+    profile = (
+        to_domain_profile(profile_record)
+        if profile_record is not None
+        else None
+    )
 
     cost = (
         decimal(data.base_cost)

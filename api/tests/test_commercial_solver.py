@@ -11,7 +11,7 @@ from app.modules.pricing.engine import (
     _resolve_commercial_price,
     PricingEngine,
 )
-from app.modules.pricing.domain import FeeBand
+from app.modules.pricing.domain import FeeBand, FeeProfile
 
 
 def brute_force(
@@ -181,18 +181,18 @@ def test_commercial_empty_price_grid():
 @pytest.fixture
 def commercial_bands():
     return [
-        {
-            "minimum_price": Decimal("0"),
-            "maximum_price": Decimal("50"),
-            "commission_percent": Decimal("10"),
-            "fixed_fee": Decimal("4"),
-        },
-        {
-            "minimum_price": Decimal("50"),
-            "maximum_price": None,
-            "commission_percent": Decimal("6"),
-            "fixed_fee": Decimal("6"),
-        },
+        FeeBand(
+            minimum_price=Decimal("0"),
+            maximum_price=Decimal("50"),
+            commission_percent=Decimal("10"),
+            fixed_fee=Decimal("4"),
+        ),
+        FeeBand(
+            minimum_price=Decimal("50"),
+            maximum_price=None,
+            commission_percent=Decimal("6"),
+            fixed_fee=Decimal("6"),
+        ),
     ]
 
 
@@ -212,42 +212,11 @@ def test_resolve_commercial_price(
         cost=Decimal("16.21"),
         strategy=strategy,
         percentage=Decimal("30"),
-        bands=commercial_bands,
-        mandatory_percent=Decimal("0"),
-        mandatory_fixed_fee=Decimal("0"),
-        mandatory_percent_cap=None,
+        profile=FeeProfile(tuple(commercial_bands)),
         rounding="ending_90",
     )
 
     assert result == expected
-
-
-def test_resolve_commercial_price_accepts_fee_band_objects(
-    commercial_bands,
-):
-    typed_bands = tuple(
-        FeeBand(**band) for band in commercial_bands
-    )
-
-    assert _resolve_commercial_price(
-        cost=Decimal("16.21"),
-        strategy="markup_fees",
-        percentage=Decimal("30"),
-        bands=typed_bands,
-        mandatory_percent=Decimal("0"),
-        mandatory_fixed_fee=Decimal("0"),
-        mandatory_percent_cap=None,
-        rounding="ending_90",
-    ) == _resolve_commercial_price(
-        cost=Decimal("16.21"),
-        strategy="markup_fees",
-        percentage=Decimal("30"),
-        bands=commercial_bands,
-        mandatory_percent=Decimal("0"),
-        mandatory_fixed_fee=Decimal("0"),
-        mandatory_percent_cap=None,
-        rounding="ending_90",
-    )
 
 
 def test_resolve_crossing_fee_band(commercial_bands):
@@ -255,10 +224,7 @@ def test_resolve_crossing_fee_band(commercial_bands):
         cost=Decimal("40.97"),
         strategy="markup_fees",
         percentage=Decimal("0"),
-        bands=commercial_bands,
-        mandatory_percent=Decimal("0"),
-        mandatory_fixed_fee=Decimal("0"),
-        mandatory_percent_cap=None,
+        profile=FeeProfile(tuple(commercial_bands)),
         rounding="integer",
     )
 
@@ -266,17 +232,18 @@ def test_resolve_crossing_fee_band(commercial_bands):
 
 
 def test_resolve_expensive_next_band(commercial_bands):
-    commercial_bands[1]["commission_percent"] = Decimal("10")
-    commercial_bands[1]["fixed_fee"] = Decimal("8")
+    commercial_bands[1] = FeeBand(
+        minimum_price=Decimal("50"),
+        maximum_price=None,
+        commission_percent=Decimal("10"),
+        fixed_fee=Decimal("8"),
+    )
 
     result = _resolve_commercial_price(
         cost=Decimal("40.97"),
         strategy="markup_fees",
         percentage=Decimal("0"),
-        bands=commercial_bands,
-        mandatory_percent=Decimal("0"),
-        mandatory_fixed_fee=Decimal("0"),
-        mandatory_percent_cap=None,
+        profile=FeeProfile(tuple(commercial_bands)),
         rounding="integer",
     )
 
@@ -291,23 +258,24 @@ def test_resolve_expensive_next_band(commercial_bands):
     ],
 )
 def test_resolve_capped_fee(cap, expected):
-    bands = [
-        {
-            "minimum_price": Decimal("0"),
-            "maximum_price": None,
-            "commission_percent": Decimal("0"),
-            "fixed_fee": Decimal("0"),
-        },
-    ]
+    profile = FeeProfile(
+        (
+        FeeBand(
+            minimum_price=Decimal("0"),
+            maximum_price=None,
+            commission_percent=Decimal("0"),
+            fixed_fee=Decimal("0"),
+        ),
+        ),
+        mandatory_percent=Decimal("20"),
+        mandatory_percent_cap=cap,
+    )
 
     result = _resolve_commercial_price(
         cost=Decimal("1000"),
         strategy="markup_fees",
         percentage=Decimal("0"),
-        bands=bands,
-        mandatory_percent=Decimal("20"),
-        mandatory_fixed_fee=Decimal("0"),
-        mandatory_percent_cap=cap,
+        profile=profile,
         rounding="integer",
     )
 
@@ -346,7 +314,7 @@ def test_calculate_with_profile(
         Decimal("16.21"),
         strategy,
         parameters,
-        bands=commercial_bands,
+        profile=FeeProfile(tuple(commercial_bands)),
     )
 
     assert result["status"] == "available"
@@ -391,7 +359,7 @@ def test_calculate_legacy_manual_fees(commercial_bands):
         Decimal("16.21"),
         "margin_fees",
         parameters,
-        bands=commercial_bands,
+        profile=FeeProfile(tuple(commercial_bands)),
     )
 
     assert original["status"] == "available"
@@ -436,7 +404,7 @@ def test_calculate_unreachable_target(commercial_bands):
             "margin": "99",
             "fee_source": "profile",
         },
-        bands=commercial_bands,
+        profile=FeeProfile(tuple(commercial_bands)),
     )
 
     assert result["status"] == "unavailable"

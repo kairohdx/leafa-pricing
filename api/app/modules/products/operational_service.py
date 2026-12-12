@@ -9,9 +9,14 @@ from app.core.dependencies import tenant_statement
 from app.db.types import utc_now
 from app.modules.materials import service as materials_service
 from app.modules.materials.models import Material
-from app.modules.pricing.catalog_simulation import _price_result, _profile_args, fee_profile
+from app.modules.pricing.catalog_simulation import _price_result
 from app.modules.pricing.costs import CostEngine, product_costs
-from app.modules.pricing.engine import PricingEngine, money_text
+from app.modules.pricing.commercial import (
+    fee_profile,
+    to_domain_profile,
+)
+from app.modules.pricing.engine import PricingEngine
+from app.modules.pricing.money import money_text
 from app.modules.pricing.models import PricingRule
 from app.modules.production import service as production_service
 from app.modules.production.models import ProductionStage, ProductProductionStage
@@ -190,7 +195,12 @@ def preview_product(db, auth, data):
             costs.append(amount)
             stage_rows.append({"production_stage_id": link.production_stage_id, "cost": money_text(amount)})
     total = CostEngine.total(costs)
-    profile = fee_profile(db, auth)
+    profile_record = fee_profile(db, auth)
+    profile = (
+        to_domain_profile(profile_record)
+        if profile_record is not None
+        else None
+    )
     reference = _price_result(total, rule, profile)
     gain = None
     if total is None:
@@ -204,7 +214,7 @@ def preview_product(db, auth, data):
             reason = "Configure as taxas da sua loja para calcular o ganho estimado por venda."
         else:
             try:
-                gain = PricingEngine.simulate(total, reference, data.discount, *_profile_args(profile))["estimated_gain"]
+                gain = PricingEngine.simulate(total, reference, data.discount, profile)["estimated_gain"]
                 reason = None
             except ValueError:
                 reason = "Não foi possível calcular o preço com os dados atuais. Confira os custos e a regra de preço."
@@ -224,7 +234,12 @@ def list_products(db, auth, params, search, archived):
     costs = product_costs(db, auth, page.items)
     rules = _by_id(db, auth, PricingRule, {row.pricing_rule_id for row in page.items if row.pricing_rule_id is not None})
     referenced = _referenced_products(db, auth, [row.id for row in page.items])
-    profile = fee_profile(db, auth)
+    profile_record = fee_profile(db, auth)
+    profile = (
+        to_domain_profile(profile_record)
+        if profile_record is not None
+        else None
+    )
     items = []
     for product in page.items:
         cost = costs[product.id]

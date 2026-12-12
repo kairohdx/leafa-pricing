@@ -1,9 +1,23 @@
 """Apply a rule to captured costs, never reconstruct historical costs from the catalog."""
+from collections.abc import Mapping
 from decimal import Decimal, ROUND_HALF_UP, localcontext
-from app.modules.pricing.engine import PricingEngine, MAX_MONEY
+from app.modules.pricing.domain import FeeProfile
+from app.modules.pricing.engine import PricingEngine
+from app.modules.pricing.money import MAX_MONEY
+from app.modules.pricing.validation import parse_fee_profile
 
 
-def calculate(lines, costs, rule, profile=None):
+def calculate(
+    lines,
+    costs,
+    rule,
+    profile: Mapping[str, object] | None = None,
+):
+    domain_profile: FeeProfile | None = (
+        parse_fee_profile(profile)
+        if rule and profile is not None
+        else None
+    )
     with localcontext() as context:
         context.prec = 50
         rows = []
@@ -16,23 +30,7 @@ def calculate(lines, costs, rule, profile=None):
                         cost,
                         rule["strategy_key"],
                         rule["parameters"],
-                        bands=profile["bands"] if profile is not None else None,
-                        mandatory_percent=(
-                            Decimal(profile["mandatory_percent"])
-                            if profile is not None
-                            else Decimal(0)
-                        ),
-                        mandatory_fixed_fee=(
-                            Decimal(profile["mandatory_fixed_fee"])
-                            if profile is not None
-                            else Decimal(0)
-                        ),
-                        mandatory_percent_cap=(
-                            Decimal(profile["mandatory_percent_cap"])
-                            if profile is not None
-                            and profile["mandatory_percent_cap"] is not None
-                            else None
-                        ),
+                        profile=domain_profile,
                     )
                 except ValueError as error:
                     result["reason"] = str(error)

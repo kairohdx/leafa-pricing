@@ -3,11 +3,12 @@ from decimal import Decimal
 from sqlalchemy.orm import selectinload
 
 from app.core.dependencies import tenant_statement
+from app.modules.pricing.domain import FeeBand, FeeProfile
 from app.modules.pricing.engine import PricingEngine
 from app.modules.pricing.models import MarketplaceFeeProfile
-from app.modules.pricing.domain import FeeBand, FeeProfile
 
-def fee_profile(db, auth):
+
+def fee_profile(db, auth) -> MarketplaceFeeProfile | None:
     return db.scalar(tenant_statement(MarketplaceFeeProfile, auth).where(
         MarketplaceFeeProfile.marketplace_key == "tiktok_shop").options(
             selectinload(MarketplaceFeeProfile.bands)))
@@ -36,7 +37,7 @@ def calculate_with_profile(
     cost: Decimal | None,
     strategy: str,
     parameters: dict,
-    profile: MarketplaceFeeProfile | None,
+    profile: FeeProfile | None,
 ) -> dict:
     if profile is None:
         return PricingEngine.calculate(
@@ -49,17 +50,9 @@ def calculate_with_profile(
         cost,
         strategy,
         parameters,
-        bands=profile.bands,
-        mandatory_percent=profile.mandatory_percent,
-        mandatory_fixed_fee=profile.mandatory_fixed_fee,
-        mandatory_percent_cap=profile.mandatory_percent_cap,
+        profile=profile,
     )
 
-
-
-def _profile_args(profile):
-    return (profile.bands, profile.mandatory_percent, profile.mandatory_fixed_fee,
-            profile.mandatory_percent_cap)
 
 def capture_fee_profile(
     profile: MarketplaceFeeProfile | None,

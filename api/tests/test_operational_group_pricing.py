@@ -9,6 +9,11 @@ from sqlalchemy.orm import Session
 from app.db import models
 from app.db.base import Base
 from app.db.session import build_engine
+from app.modules.pricing.domain import (
+    ConditionalExpense,
+    FeeBand,
+    FeeProfile,
+)
 from app.modules.pricing.engine import PricingEngine
 from app.modules.pricing.groups import list_groups, members
 from app.modules.pricing.groups_router import GroupQuery
@@ -140,20 +145,21 @@ def test_exact_grouping_on_sqlite():
 
 def test_rounding_dips_rounding_policy_and_conditional_fees_in_inverse_search():
     # Two 25% charges each jump by one cent simultaneously at R$ 0.02.
-    band = {"minimum_price": "0", "maximum_price": None, "commission_percent": "25", "fixed_fee": "0"}
-    result = PricingEngine.minimum_announced_price(D("0"), "0", "fixed", "0.01", [band], D("25"))
+    band = FeeBand(D("0"), None, D("25"), D("0"))
+    profile = FeeProfile((band,), mandatory_percent=D("25"))
+    result = PricingEngine.minimum_announced_price(D("0"), "0", "fixed", "0.01", profile)
     assert result["announced_price"] == "0.01"
-    assert PricingEngine.simulate(D("0"), "0.02", "0", [band], D("25"))["estimated_gain"] == "0.00"
-    capped = [{"name": "Live", "percent": "10", "percent_cap": "0.50", "fixed_amount": "1"}]
+    assert PricingEngine.simulate(D("0"), "0.02", "0", profile)["estimated_gain"] == "0.00"
+    capped = [ConditionalExpense("Live", D("10"), D("1"), D("0.50"))]
     result = PricingEngine.minimum_announced_price(
-        D("4"), "25", "fixed", "0.50", [band], D("25"), rounding="ending_99",
+        D("4"), "25", "fixed", "0.50", profile, rounding="ending_99",
         conditional_expenses=capped)
     assert result["announced_price"].endswith(".99")
     assert D(result["promotion"]["gain_after_all_conditional_expenses"]) >= D("0.50")
     before = str(D(result["announced_price"]) - 1)
-    previous = PricingEngine.simulate(D("4"), before, "25", [band], D("25"), conditional_expenses=capped)
+    previous = PricingEngine.simulate(D("4"), before, "25", profile, capped)
     assert D(previous["gain_after_all_conditional_expenses"]) < D("0.50")
-    exact = PricingEngine.maximum_discount("0.02", D("0"), "fixed", "0.01", [band], D("25"))
+    exact = PricingEngine.maximum_discount("0.02", D("0"), "fixed", "0.01", profile)
     assert exact["maximum_discount_percent"] == "75.000000"
 
 

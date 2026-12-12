@@ -1,24 +1,32 @@
+from collections.abc import Sequence
 from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from app.core.dependencies import tenant_statement
 from app.modules.pricing.costs import product_costs
-from app.modules.pricing.engine import PricingEngine, money_text, validate
-from app.modules.pricing.models import MarketplaceFeeProfile
-from app.modules.pricing.simulation_schemas import CatalogSimulationRequest
+from app.modules.pricing.domain import ConditionalExpense, FeeProfile
+from app.modules.pricing.engine import PricingEngine, validate
+from app.modules.pricing.models import PricingRule
+from app.modules.pricing.simulation_schemas import (
+    CatalogSimulationRequest,
+    ConditionalScenario,
+    PricingOverride,
+)
 from app.modules.products.models import Product
 from app.modules.pricing.commercial import (
     fee_profile,
     calculate_with_profile,
-    _profile_args,
+    to_domain_profile,
 )
+from app.modules.pricing.validation import parse_conditional_expense
+from app.modules.pricing.money import money_text
 
 
 def _price_result(
     cost: Decimal | None,
-    rule,
-    profile: MarketplaceFeeProfile | None,
+    rule: PricingRule | None,
+    profile: FeeProfile | None,
 ) -> str | None:
     if cost is None or rule is None:
         return None
@@ -43,17 +51,37 @@ def _price_result(
     )
 
 
-def _conditional_simulations(cost, announced, discount, profile, scenarios):
-    results = []
+def _conditional_simulations(
+    cost: Decimal,
+    announced: Decimal,
+    discount: Decimal,
+    profile: FeeProfile,
+    scenarios: Sequence[ConditionalScenario],
+) -> list[dict[str, object]]:
+    results: list[dict[str, object]] = []
     for scenario in scenarios:
-        expenses = [expense.model_dump() for expense in scenario.expenses]
-        result = PricingEngine.simulate(cost, announced, discount, *_profile_args(profile),
-                                       conditional_expenses=expenses)
+        expenses: tuple[ConditionalExpense, ...] = tuple(
+            parse_conditional_expense(expense.model_dump())
+            for expense in scenario.expenses
+        )
+        result = PricingEngine.simulate(
+            cost,
+            announced,
+            discount,
+            profile,
+            expenses,
+        )
         results.append({"name": scenario.name, **result})
     return results
 
 
-def _rule_simulation_options(rule, override, reference, cost, profile):
+def _rule_simulation_options(
+    rule: PricingRule | None,
+    override: PricingOverride | None,
+    reference: str | Decimal | None,
+    cost: Decimal | None,
+    profile: FeeProfile | None,
+) -> tuple[str, tuple[str, Decimal] | None]:
     """Return the announced-price rounding and the rule's measurable unit gain."""
     if override is not None:
         key, parameters = override.strategy_key, override.parameters
@@ -79,7 +107,7 @@ def _rule_simulation_options(rule, override, reference, cost, profile):
         settlement = PricingEngine.settlement(
             cost,
             Decimal(reference),
-            *_profile_args(profile),
+            profile,
         )
 
         total_cost = cost + Decimal(settlement["total_fees"])
@@ -104,8 +132,16 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
         Product.id.in_(ids)).options(selectinload(Product.pricing_rule))))
     by_id = {product.id: product for product in products}
     costs = product_costs(db, auth, products)
-    profile = fee_profile(db, auth)
-    expenses = [expense.model_dump() for expense in request.applied_expenses]
+    profile_record = fee_profile(db, auth)
+    profile = (
+        to_domain_profile(profile_record)
+        if profile_record is not None
+        else None
+    )
+    expenses: tuple[ConditionalExpense, ...] = tuple(
+        parse_conditional_expense(expense.model_dump())
+        for expense in request.applied_expenses
+    )
     result_items = []
 
     for input_row in request.products:
@@ -164,7 +200,7 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
                     target_amount = PricingEngine.target_gain(base_cost, *goal)
                 for discount in request.discounts:
                     base_result = PricingEngine.simulate(base_cost, announced, discount,
-                                                         *_profile_args(profile), conditional_expenses=expenses)
+                                                         profile, expenses)
                     base_result["price_source"] = price_source
                     base_result["meets_target"] = (Decimal(base_result["gain_after_all_conditional_expenses"]) >= target_amount
                                                    if target_amount is not None else None)
@@ -173,13 +209,13 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
                     scenarios.append(base_result)
                 if request.calculate_limits:
                     limits = {"break_even": PricingEngine.maximum_discount(announced, base_cost,
-                        "fixed", Decimal(0), *_profile_args(profile), conditional_expenses=expenses)}
+                        "fixed", Decimal(0), profile, conditional_expenses=expenses)}
                     if goal is not None:
                         limits["target_gain"] = PricingEngine.maximum_discount(announced, base_cost,
-                            *goal, *_profile_args(profile), conditional_expenses=expenses)
+                            *goal, profile, conditional_expenses=expenses)
                 if request.target_gain is not None and goal is not None:
                     recommendation = PricingEngine.minimum_announced_price(base_cost,
-                        request.promotion_discount_percent, *goal, *_profile_args(profile),
+                        request.promotion_discount_percent, *goal, profile,
                         rounding=rounding, conditional_expenses=expenses)
             except ValueError as error:
                 reason = str(error)
@@ -204,7 +240,7 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
             "discount_limits": limits,
             "target_gain": money_text(target_amount) if target_amount is not None else None,
         })
-    return {"marketplace_profile_id": profile.id if profile else None,
+    return {"marketplace_profile_id": profile_record.id if profile_record else None,
             "marketplace_key": "tiktok_shop", "items": result_items}
 
 
@@ -217,7 +253,12 @@ def catalog_summary(db, auth, params, reference_discount=Decimal("25"), search=N
     products = list(db.scalars(statement.options(selectinload(Product.pricing_rule)).order_by(
         Product.name.asc(), Product.id.asc()).offset(params.offset).limit(params.page_size)))
     costs = product_costs(db, auth, products)
-    profile = fee_profile(db, auth)
+    profile_record = fee_profile(db, auth)
+    profile = (
+        to_domain_profile(profile_record)
+        if profile_record is not None
+        else None
+    )
     rows = []
     for product in products:
         data = costs[product.id]
@@ -225,18 +266,19 @@ def catalog_summary(db, auth, params, reference_discount=Decimal("25"), search=N
         ref_price = _price_result(base_cost, product.pricing_rule, profile,)
         gain, discount_gain = None, None
         reason = data["reason"]
-        if reason is None and profile is None:
-            reason = "Perfil de taxas do TikTok Shop não configurado."
-        elif reason is None and ref_price is None:
-            reason = "Produto sem regra de precificação ativa ou regra inválida."
-        elif reason is None:
-            try:
-                gain = PricingEngine.simulate(base_cost, ref_price, Decimal(0),
-                    *_profile_args(profile))["estimated_gain"]
-                discount_gain = PricingEngine.simulate(base_cost, ref_price, reference_discount,
-                    *_profile_args(profile))["estimated_gain"]
-            except ValueError as error:
-                reason = str(error)
+        if reason is None:
+            if profile is None:
+                reason = "Perfil de taxas do TikTok Shop não configurado."
+            elif ref_price is None:
+                reason = "Produto sem regra de precificação ativa ou regra inválida."
+            else:
+                try:
+                    gain = PricingEngine.simulate(base_cost, ref_price, Decimal(0),
+                        profile)["estimated_gain"]
+                    discount_gain = PricingEngine.simulate(base_cost, ref_price, reference_discount,
+                        profile)["estimated_gain"]
+                except ValueError as error:
+                    reason = str(error)
         rows.append({"product_id": product.id, "product_name": product.name, "sku": product.sku,
             "status": "available" if gain is not None else "unavailable", "reason": reason,
             "material_cost": data["material_cost"], "production_cost": data["production_cost"],
