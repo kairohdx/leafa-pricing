@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ChevronDown, ChevronRight, Settings2 } from 'lucide-react'
+import { Calculator, ChevronDown, ChevronRight, Receipt, Search, Settings2 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { configurationErrors } from '../pages/trading/PricingCalculator'
 import type { RuleConfiguration } from '../pages/trading/types'
@@ -17,6 +17,18 @@ const loss = 'Com esse preço, você terá prejuízo por unidade vendida, consid
 const gainHelp = 'Valor que sobra após descontar o custo do produto e as taxas e despesas consideradas nesta simulação.'
 const percent = (value: string) => canonicalDecimal(value, { scale: 6, max: '100', allowZero: true })
 const percentage = (value: string) => decimal(value) + '%'
+function extendedCost(value: string) {
+  const [whole, fraction = ''] = decimal(value).split(',')
+  const visibleFraction = fraction.slice(0, 6).replace(/0+$/, '')
+  return {
+    value: whole + (visibleFraction ? ',' + visibleFraction : ''),
+    hasExtendedPrecision: /[1-9]/.test(fraction.slice(2)),
+  }
+}
+const truncatedPercentage = (value: string) => {
+  const [whole, fraction = ''] = value.split('.')
+  return decimal(whole + (fraction ? '.' + fraction.slice(0, 2) : '')) + '%'
+}
 
 type ProductChoice = { id: string; name: string; sku: string | null; pricing_rule_id: string | null }
 type GroupPage = Page<Group> & { total_products: number; marketplace_profile_id: string | null }
@@ -49,7 +61,13 @@ function expenseLabel(expense: Expense) {
   return parts.join(' · ')
 }
 
-function SettlementDetails({ settlement, title }: { settlement: Settlement; title?: string }) {
+function SettlementDetails({ settlement, title, totalCost, showGainHelp = true }: {
+  settlement: Settlement
+  title?: string
+  totalCost?: string | null
+  showGainHelp?: boolean
+}) {
+  const cost = totalCost == null ? undefined : extendedCost(totalCost)
   const costs = [
     { name: 'Comissão', amount: settlement.commission },
     { name: 'Tarifa fixa', amount: settlement.fixed_fee },
@@ -59,8 +77,12 @@ function SettlementDetails({ settlement, title }: { settlement: Settlement; titl
   ].filter(row => hasAmount(row.amount))
   return <details className="op-settlement"><summary>{title || 'Entender o cálculo'}</summary>
     <dl className="op-calculation">{costs.map((row, index) => <div key={index}><dt>{row.name}</dt><dd>{money(row.amount)}</dd></div>)}
+      {cost && <div><dt>{cost.hasExtendedPrecision ? 'Custo com precisão estendida' : 'Custo informado pelo backend'}</dt><dd>R$ {cost.value}</dd></div>}
       <div><dt>Recebimento após taxas obrigatórias</dt><dd>{money(settlement.estimated_receipt)}</dd></div></dl>
-    <p className="op-muted">{gainHelp}</p>
+    {cost && <p className="op-muted">{cost.hasExtendedPrecision
+      ? 'O cálculo utiliza a precisão integral do custo. O arredondamento para centavos é apenas visual.'
+      : 'O contrato atual retorna o custo com duas casas decimais; a precisão integral usada internamente não está disponível nesta resposta.'}</p>}
+    {showGainHelp && <p className="op-muted">{gainHelp}</p>}
   </details>
 }
 
@@ -70,17 +92,15 @@ function DiscountLimits({ item }: { item: PreviewItem }) {
   if (!limits || (!simulation.showBreakEven && !simulation.showTarget)) return null
   return <div className="op-limits">
     {simulation.showBreakEven && limits.break_even && <p><strong>Maior desconto sem prejuízo</strong>
-      <span>{limits.break_even.maximum_discount_percent !== null ? percentage(limits.break_even.maximum_discount_percent) : 'Nenhum desconto viável'}</span></p>}
+      <span>{limits.break_even.maximum_discount_percent !== null ? truncatedPercentage(limits.break_even.maximum_discount_percent) : 'Nenhum desconto viável'}</span></p>}
     {simulation.showTarget && <p><strong>Maior desconto mantendo o ganho desejado</strong>
-      <span>{!limits.target_gain ? 'A regra atual não define uma meta aplicável.' : limits.target_gain.maximum_discount_percent !== null ? percentage(limits.target_gain.maximum_discount_percent) : 'Nenhum desconto viável'}</span></p>}
+      <span>{!limits.target_gain ? 'A regra atual não define uma meta aplicável.' : limits.target_gain.maximum_discount_percent !== null ? truncatedPercentage(limits.target_gain.maximum_discount_percent) : 'Nenhum desconto viável'}</span></p>}
     <small>Ao mudar de faixa de taxas, um desconto menor também pode deixar de cobrir os custos ou a meta.</small>
   </div>
 }
 
 function GroupDetails({ group, applied, expenses, stale }: { group: Group; applied: AppliedScenario; expenses: Expense[]; stale: () => void }) {
   const [tab, setTab] = useState<'discounts' | 'expenses'>('discounts')
-  const [members, setMembers] = useState(false)
-  const [memberPage, setMemberPage] = useState(1)
   const [detailDiscount, setDetailDiscount] = useState<string>()
   const [detailScenario, setDetailScenario] = useState<string>()
   const { simulation, economy } = usePreferences()
@@ -97,10 +117,7 @@ function GroupDetails({ group, applied, expenses, stale }: { group: Group; appli
   }) : undefined
   const path = '/operational/pricing/groups/' + encodeURIComponent(group.group_id)
   const preview = useQuery<Preview>(body ? path + '/preview' : null, body)
-  const memberList = useQuery<Page<ProductChoice>>(members ? path + '/members?' + new URLSearchParams({
-    page: String(memberPage), page_size: economy ? '10' : '20',
-  }) : null)
-  const groupChanged = preview.status === 404 || memberList.status === 404
+  const groupChanged = preview.status === 404
   useEffect(() => { if (groupChanged && !economy) stale() }, [groupChanged, economy, stale])
   const item = !preview.loading && !preview.error ? preview.data?.items[0] : undefined
   const selected = item?.scenarios.find(row => sameDiscount(row.discount_percent, detailDiscount || applied.discount))
@@ -114,46 +131,65 @@ function GroupDetails({ group, applied, expenses, stale }: { group: Group; appli
         <button type="button" aria-pressed={!comparing} onClick={() => setTab('discounts')}>Descontos</button>
         <button type="button" aria-pressed={comparing} onClick={() => setTab('expenses')}>Comparar despesas</button>
       </div>
-      <Button tone="secondary" aria-expanded={members} onClick={() => setMembers(!members)}>{members ? 'Ocultar produtos' : 'Ver produtos'}</Button>
-      <Link className="op-link" to={'?produto=' + group.product_id}>Simular preço</Link>
+      <Link className="op-button op-tertiary op-table-action" to={'?produto=' + group.product_id}>
+        <Calculator size={14} aria-hidden="true" />Simular preço
+      </Link>
     </div>
-    {members && <section className="op-members" aria-label="Produtos vinculados">
-      <Status loading={memberList.loading} error={memberList.error} retry={memberList.status === 404 ? stale : memberList.reload} loadingMessage="Carregando produtos..." />
-      {memberList.data && !memberList.error && <><ul>{memberList.data.items.map(product => <li key={product.id}>
-        <span>{product.name}{product.sku && <small> · {product.sku}</small>}</span>
-        <Link to={'?produto=' + product.id}>Simular preço</Link>
-      </li>)}</ul><Pager page={memberList.data} onChange={setMemberPage} /></>}
-    </section>}
     {!comparing && !discounts && <p className="op-notice">Ajuste o intervalo em <Link to="/operacao/configuracoes?aba=simulacoes">Configurações</Link> para mostrar até 50 descontos.</p>}
     <Status loading={Boolean(body && preview.loading)} error={preview.error} retry={preview.status === 404 ? stale : preview.reload} loadingMessage="Calculando preços..." />
-    {item && !item.scenarios.length && <p className="op-notice">{!preview.data?.marketplace_profile_id ? withoutFees : !group.pricing_rule_id ? withoutRule : unavailable}</p>}
+    {item && !item.scenarios.length && <p className="op-notice">{item.reason || group.reason || (!preview.data?.marketplace_profile_id ? withoutFees : !group.pricing_rule_id ? withoutRule : unavailable)}
+      {!preview.data?.marketplace_profile_id && <> <Link to="/operacao/configuracoes?aba=taxas">Configurar taxas de venda</Link></>}</p>}
     {comparing && compareRow && <>
       <h3>Resultado com {percentage(applied.discount)} de desconto</h3>
       <div className="op-table-wrap"><table className="op-table op-compare-table"><thead><tr><th>Cenário</th><th>Ganho estimado por unidade</th></tr></thead>
-        <tbody><tr><td><button type="button" className="op-discount-choice" aria-pressed={detailScenario === 'normal'}
-          onClick={() => setDetailScenario(detailScenario === 'normal' ? undefined : 'normal')}>Venda normal</button>
-          {isApplied([]) && <small> · Cenário aplicado</small>}</td>
+        <tbody><tr tabIndex={0} aria-selected={detailScenario === 'normal'}
+          className={['op-scenario-row', isApplied([]) && 'op-applied-row', detailScenario === 'normal' && 'op-selected-row'].filter(Boolean).join(' ')}
+          onClick={() => setDetailScenario(detailScenario === 'normal' ? undefined : 'normal')}
+          onKeyDown={event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              setDetailScenario(detailScenario === 'normal' ? undefined : 'normal')
+            }
+          }}><td>Venda normal{isApplied([]) && <small> · Cenário aplicado</small>}</td>
           <td><Gain value={compareRow.estimated_gain} /></td></tr>
-          {compareRow.conditional_scenarios.map(row => <tr key={row.name}><td>
-            <button type="button" className="op-discount-choice" aria-pressed={detailScenario === row.name}
-              onClick={() => setDetailScenario(detailScenario === row.name ? undefined : row.name)}>{row.name}</button>
-            {isApplied(scenarios.find(scenario => scenario.name === row.name)?.expenses || []) && <small> · Cenário aplicado</small>}</td>
-            <td><Gain value={row.gain_after_all_conditional_expenses} /></td></tr>)}
+          {compareRow.conditional_scenarios.map(row => {
+            const appliedRow = isApplied(scenarios.find(scenario => scenario.name === row.name)?.expenses || [])
+            const selectedRow = detailScenario === row.name
+            return <tr key={row.name} tabIndex={0} aria-selected={selectedRow}
+              className={['op-scenario-row', appliedRow && 'op-applied-row', selectedRow && 'op-selected-row'].filter(Boolean).join(' ')}
+              onClick={() => setDetailScenario(selectedRow ? undefined : row.name)}
+              onKeyDown={event => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  setDetailScenario(selectedRow ? undefined : row.name)
+                }
+              }}><td>{row.name}{appliedRow && <small> · Cenário aplicado</small>}</td>
+              <td><Gain value={row.gain_after_all_conditional_expenses} /></td></tr>
+          })}
         </tbody></table></div>
-      {selectedScenario && <SettlementDetails key={detailScenario} settlement={selectedScenario} />}
+      {selectedScenario && <SettlementDetails key={detailScenario} settlement={selectedScenario} totalCost={item?.costs?.total_cost} />}
       {!expenses.length && <p className="op-muted">Configure despesas adicionais para comparar outros cenários.</p>}
     </>}
     {!comparing && item && item.scenarios.length > 0 && <>
       <h3>Resultado por desconto</h3><p className="op-muted">Por unidade</p>
       <div className="op-table-wrap"><table className="op-table"><thead><tr><th>Desconto</th><th>Preço com desconto</th><th>Taxas e extras (total)</th><th>Ganho estimado</th></tr></thead>
-        <tbody>{item.scenarios.map(row => <tr key={row.discount_percent} className={sameDiscount(row.discount_percent, applied.discount) ? 'op-applied-row' : undefined}>
-          <td><button type="button" className="op-discount-choice" aria-pressed={Boolean(selected && sameDiscount(row.discount_percent, selected.discount_percent))}
-            onClick={() => setDetailDiscount(row.discount_percent)}>{percentage(row.discount_percent)}</button>
-            {sameDiscount(row.discount_percent, applied.discount) && <small> · Aplicado</small>}</td>
+        <tbody>{item.scenarios.map(row => {
+          const appliedRow = sameDiscount(row.discount_percent, applied.discount)
+          const selectedRow = detailDiscount != null && sameDiscount(row.discount_percent, detailDiscount)
+          return <tr key={row.discount_percent} tabIndex={0} aria-selected={selectedRow}
+            className={['op-scenario-row', appliedRow && 'op-applied-row', selectedRow && 'op-selected-row'].filter(Boolean).join(' ')}
+            onClick={() => setDetailDiscount(row.discount_percent)}
+            onKeyDown={event => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                setDetailDiscount(row.discount_percent)
+              }
+            }}>
+          <td>{percentage(row.discount_percent)}{appliedRow && <small> · Aplicado</small>}</td>
           <td>{money(row.effective_price)}</td><td>{money(row.total_fees_with_conditional_expenses ?? row.total_fees)}</td>
           <td><Gain value={row.gain_after_all_conditional_expenses} /></td>
-        </tr>)}</tbody></table></div>
-      {selected && <SettlementDetails key={selected.discount_percent} settlement={selected} title={'Entender o cálculo · ' + percentage(selected.discount_percent)} />}
+        </tr>})}</tbody></table></div>
+      {selected && <SettlementDetails key={selected.discount_percent} settlement={selected} title={'Entender o cálculo · ' + percentage(selected.discount_percent)} totalCost={item.costs?.total_cost} />}
       <DiscountLimits item={item} />
     </>}
   </div>
@@ -168,6 +204,8 @@ function ProductsPricing({ profile }: { profile?: FeeProfile }) {
   const [names, setNames] = useState<string[]>([])
   const [manual, setManual] = useState<AppliedScenario>({ discount: simulation.referenceDiscount, expenses: [] })
   const [selected, setSelected] = useState<string>()
+  const [expandedMembers, setExpandedMembers] = useState<string>()
+  const [memberPage, setMemberPage] = useState(1)
   const [groupMessage, setGroupMessage] = useState('')
   const expenses = profile?.conditional_expenses || []
   const valid = percent(discount)
@@ -179,12 +217,23 @@ function ProductsPricing({ profile }: { profile?: FeeProfile }) {
   const pageSize = economy ? 10 : 20
   const body = JSON.stringify({ page, page_size: pageSize, search: query.trim(), ...applied })
   const result = useQuery<GroupPage>('/operational/pricing/groups', body)
+  const memberPath = expandedMembers
+    ? '/operational/pricing/groups/' + encodeURIComponent(expandedMembers) + '/members?' + new URLSearchParams({
+      page: String(memberPage), page_size: economy ? '10' : '20',
+    })
+    : null
+  const memberList = useQuery<Page<ProductChoice>>(memberPath)
   const [visible, setVisible] = useState<{ data: GroupPage; body: string }>()
   if (result.data && !result.loading && !result.error && visible?.data !== result.data) setVisible({ data: result.data, body })
   const pageData = result.data || visible?.data
   const shown = visible && (result.loading || result.error) ? JSON.parse(visible.body) as AppliedScenario & { search: string } : { ...applied, search: query }
   const waiting = result.loading || draft !== JSON.stringify(applied) || search !== query
   const totals = pageData ? `${pageData.total} ${pageData.total === 1 ? 'composição' : 'composições'} · ${pageData.total_products} ${pageData.total_products === 1 ? 'produto' : 'produtos'}` : ''
+  const refreshGroups = () => {
+    setExpandedMembers(undefined)
+    setGroupMessage('A composição mudou. A lista de preços foi atualizada.')
+    result.reload()
+  }
 
   function apply(event: FormEvent) {
     event.preventDefault()
@@ -197,13 +246,19 @@ function ProductsPricing({ profile }: { profile?: FeeProfile }) {
       <Button tone="secondary" type="submit">Buscar</Button>
     </form>
     <section className="op-panel op-sale-scenario">
-      <div className="op-panel-heading"><h2>Simulação de venda</h2>
-        <Link to="/operacao/configuracoes?aba=simulacoes" aria-label="Configurações de simulação" title="Configurações de simulação"><Settings2 size={19} /></Link>
-      </div>
       <form className="op-scenario-controls" onSubmit={apply}>
-        <PercentageInput label="Desconto da promoção" value={discount} onChange={setDiscount} help="Aplicado a todos os produtos."
+        <div className="op-scenario-title"><h2>Simulação de venda</h2>
+          <Link to="/operacao/configuracoes?aba=simulacoes" aria-label="Configurações de simulação" title="Configurações de simulação"><Settings2 size={18} /></Link>
+        </div>
+        <PercentageInput label="Desconto global" value={discount} onChange={setDiscount}
           error={valid === null ? 'Informe um desconto de 0% a 100%.' : undefined} />
-        <ExpenseChoices options={expenses} names={names} setNames={setNames} />
+        {expenses.length > 0 && <details className="op-expense-disclosure">
+          <summary><Receipt size={16} aria-hidden="true" /><span>Despesas</span>
+            {expenses.filter(expense => names.includes(expense.name)).length > 0 &&
+              <small>{expenses.filter(expense => names.includes(expense.name)).length}</small>}
+          </summary>
+          <ExpenseChoices options={expenses} names={names} setNames={setNames} />
+        </details>}
         {economy && <Button tone="primary" type="submit" disabled={!draft || draft === JSON.stringify(manual)}>Aplicar</Button>}
       </form>
       {profile && <p className="op-muted">As taxas obrigatórias já estão incluídas nos cálculos.</p>}
@@ -221,13 +276,32 @@ function ProductsPricing({ profile }: { profile?: FeeProfile }) {
         const open = selected === group.group_id
         return <article className="op-group" key={group.group_id}>
           <div className="op-group-row">
-            <button type="button" className="op-group-title" aria-expanded={open} onClick={() => { setGroupMessage(''); setSelected(open ? undefined : group.group_id) }}>
-              {open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
-              <span><strong>{group.product_name}</strong><small>{group.product_count} {group.product_count === 1 ? 'produto vinculado' : 'produtos vinculados'}</small></span>
-            </button>
+            <div className="op-group-product">
+              <button type="button" className="op-group-title" aria-expanded={open} onClick={() => { setGroupMessage(''); setSelected(open ? undefined : group.group_id) }}>
+                {open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
+                <strong>{group.product_name}</strong>
+              </button>
+              <div className="op-group-product-meta"><small>{group.product_count} {group.product_count === 1 ? 'produto vinculado' : 'produtos vinculados'}</small>
+                {group.reason && <small className="op-group-reason">{group.reason}</small>}
+                {group.product_count > 1 && <Button tone="tertiary" className="op-members-toggle"
+                  aria-expanded={expandedMembers === group.group_id}
+                  onClick={() => {
+                    setMemberPage(1)
+                    setExpandedMembers(expandedMembers === group.group_id ? undefined : group.group_id)
+                  }}>{expandedMembers === group.group_id ? 'Ocultar produtos' : 'Ver produtos'}</Button>}
+              </div>
+            </div>
             <div className="op-group-value"><small>Custo do produto</small><strong>{money(group.total_cost)}</strong></div>
             <div className="op-group-value"><small>Ganho com {percentage(shown.discount)}</small><strong><Gain value={group.estimated_gain} /></strong></div>
             <div className="op-group-value"><small>Preço de referência</small><strong>{money(group.reference_price)}{group.reference_price !== null && <CopyPrice value={group.reference_price} />}</strong></div>
+            {expandedMembers === group.group_id && <section className="op-members op-group-members" aria-label="Produtos vinculados">
+              <Status loading={memberList.loading} error={memberList.error}
+                retry={memberList.status === 404 ? refreshGroups : memberList.reload} loadingMessage="Carregando produtos..." />
+              {memberList.data && !memberList.error && <><ul>{memberList.data.items.map(product => <li key={product.id}>
+                <span>{product.name}{product.sku && <small> · {product.sku}</small>}</span>
+                <Link to={'?produto=' + product.id}>Simular preço</Link>
+              </li>)}</ul><Pager page={memberList.data} onChange={setMemberPage} /></>}
+            </section>}
           </div>
           {open && <GroupDetails group={group} applied={shown} expenses={expenses} stale={() => {
             setSelected(undefined)
@@ -272,7 +346,11 @@ type CustomPricingDraft = {
   rule: RuleConfiguration
 }
 
-function CustomPricing({ product, profile }: { product: ProductChoice; profile?: FeeProfile }) {
+function CustomPricing({ product, profile, onChooseAnother }: {
+  product: ProductChoice
+  profile?: FeeProfile
+  onChooseAnother: () => void
+}) {
   const { economy, simulation } = usePreferences()
   const empty: CustomPricingDraft = {
     announced: '',
@@ -301,9 +379,9 @@ function CustomPricing({ product, profile }: { product: ProductChoice; profile?:
     applied_expenses: options.filter(expense => draft.names.includes(expense.name)),
   }) : ''
   const automatic = useDebounced(request)
-  const applied = economy ? explicit : automatic || explicit
+  const applied = valid ? economy ? explicit : automatic || explicit : ''
   const result = useQuery<Preview>(applied ? '/catalog-simulation/preview' : null, applied || undefined)
-  const item = result.data?.items[0]
+  const item = applied && result.current ? result.data?.items[0] : undefined
   const settlement = item?.scenarios[0]
   const rule = useQuery<{name: string; archived_at: string | null}>(product.pricing_rule_id ? '/pricing-rules/' + product.pricing_rule_id : null)
   const gain = settlement?.gain_after_all_conditional_expenses
@@ -313,9 +391,13 @@ function CustomPricing({ product, profile }: { product: ProductChoice; profile?:
     : gain && !hasAmount(gain) ? 'A venda cobre os custos e taxas considerados, sem ganho.' : undefined
 
   return <>
-    <form className="op-panel" onSubmit={event => { event.preventDefault(); if (request) { setExplicit(request); if (request === applied) result.reload() } }}>
-      <h2>{product.name}</h2>
-      <p className="op-muted">Regra de preço · {rule.data?.name || (product.pricing_rule_id ? 'Carregando regra...' : 'Nenhuma selecionada')}</p>
+    <form className="op-panel op-custom-form" onSubmit={event => { event.preventDefault(); if (request) { setExplicit(request); if (request === applied) result.reload() } }}>
+      <div className="op-custom-form-heading"><h2>{product.name}</h2>
+        <Button tone="tertiary" className="op-compact-action" onClick={onChooseAnother}>
+          <Search size={14} aria-hidden="true" />Escolher outro produto
+        </Button>
+      </div>
+      <p className="op-muted op-custom-form-description">Regra de preço · {rule.data?.name || (product.pricing_rule_id ? 'Carregando regra...' : 'Nenhuma selecionada')}</p>
       <div className="op-grid op-simulation-fields">
         <CurrencyInput label="Preço anunciado" value={draft.announced} onChange={value => change('announced', value)} help="Preço temporário. Se vazio, a regra define o preço." />
         <PercentageInput label="Desconto da promoção" value={draft.discount} onChange={value => change('discount', value)} error={discount === null ? 'Informe um desconto de 0% a 100%.' : undefined} />
@@ -337,22 +419,26 @@ function CustomPricing({ product, profile }: { product: ProductChoice; profile?:
     <Status loading={Boolean(applied && result.loading)} error={result.error} retry={result.reload} loadingMessage="Calculando preços..." />
     {item && <section className="op-panel op-custom-result" aria-label="Resultado da simulação">
       <h2>Resultado da simulação</h2>
-      <dl className="op-calculation">
-        <div><dt>Custo do produto</dt><dd>{money(item.costs?.total_cost)}</dd></div>
-        <div><dt>Preço de referência</dt><dd>{money(item.reference_price)}{item.reference_price && <CopyPrice value={item.reference_price} />}</dd></div>
-        <div><dt>Preço anunciado na simulação</dt><dd>{money(item.announced_price_used)}</dd></div>
-        <div><dt>Preço com desconto{settlement && ' de ' + percentage(settlement.discount_percent)}</dt><dd>{money(settlement?.effective_price)}</dd></div>
-        <div><dt>Ganho estimado por unidade</dt><dd><Gain value={gain ?? null} /></dd></div>
-        {item.recommendation && <div><dt>Preço mínimo para anunciar</dt><dd>{item.recommendation.announced_price
-          ? <>{money(item.recommendation.announced_price)}<CopyPrice value={item.recommendation.announced_price} /></> : 'Nenhum preço viável'}</dd></div>}
-        {item.recommendation?.promotion && <div><dt>Ganho estimado com o preço mínimo</dt><dd><Gain value={item.recommendation.promotion.gain_after_all_conditional_expenses} /></dd></div>}
+      <dl className="op-result-primary">
+        <div><dt>Ganho estimado por unidade</dt><dd className="op-result-highlight"><Gain value={gain ?? null} /></dd></div>
+        <div><dt>Preço mínimo para anunciar</dt><dd className="op-result-highlight">{item.recommendation?.announced_price
+          ? <>{money(item.recommendation.announced_price)}<CopyPrice value={item.recommendation.announced_price} /></>
+          : item.recommendation ? 'Nenhum preço viável' : 'Não calculado'}</dd></div>
       </dl>
-      {!settlement && <p className="op-notice" role="status">{item.reason
+      {gainMessage && <p className="op-result-status">{gainMessage}</p>}
+      {!settlement && <p className="op-notice op-result-status" role="status">{item.reason
         || (!result.data?.marketplace_profile_id ? withoutFees
           : !product.pricing_rule_id && !item.announced_price_used ? withoutRule : unavailable)}</p>}
-      {gainMessage && <p className="op-notice">{gainMessage}</p>}
-      {settlement && <SettlementDetails settlement={settlement} />}
-      {item.recommendation?.promotion && <SettlementDetails settlement={item.recommendation.promotion} title="Entender o cálculo do preço mínimo" />}
+      {!settlement && !result.data?.marketplace_profile_id && <Link to="/operacao/configuracoes?aba=taxas">Configurar taxas de venda</Link>}
+      <dl className="op-result-details">
+        <div><dt>Custo do produto</dt><dd>{money(item.costs?.total_cost)}</dd></div>
+        <div><dt>Preço de referência</dt><dd>{money(item.reference_price)}{item.reference_price && <CopyPrice value={item.reference_price} />}</dd></div>
+        <div><dt>Preço anunciado</dt><dd>{money(item.announced_price_used)}</dd></div>
+        <div><dt>Preço com desconto{settlement && ' de ' + percentage(settlement.discount_percent)}</dt><dd>{money(settlement?.effective_price)}</dd></div>
+        {item.recommendation?.promotion && <div><dt>Ganho estimado com o preço mínimo</dt><dd><Gain value={item.recommendation.promotion.gain_after_all_conditional_expenses} /></dd></div>}
+      </dl>
+      {settlement && <SettlementDetails settlement={settlement} totalCost={item.costs?.total_cost} showGainHelp={false} />}
+      {item.recommendation?.promotion && <SettlementDetails settlement={item.recommendation.promotion} title="Entender o cálculo do preço mínimo" showGainHelp={false} />}
       <DiscountLimits item={item} />
     </section>}
   </>
@@ -374,8 +460,8 @@ export function Pricing() {
     {custom ? <>
       <p className="op-muted">Use o preço de referência como ponto de partida ou informe o preço anunciado.</p>
       {productId && <Status loading={product.loading} error={product.error} retry={product.reload} loadingMessage="Carregando produtos..." />}
-      {product.data && productId ? <><Button tone="secondary" onClick={() => setParams({ aba: 'personalizada' })}>Escolher outro produto</Button>
-        <CustomPricing key={productId} product={product.data} profile={profile.data?.[0]} /></>
+      {product.data && productId ? <CustomPricing key={productId} product={product.data} profile={profile.data?.[0]}
+        onChooseAnother={() => setParams({ aba: 'personalizada' })} />
         : <ProductPicker onPick={choice => setParams({ produto: choice.id })} />}
     </> : <ProductsPricing profile={profile.data?.[0]} />}
   </div>

@@ -130,7 +130,7 @@ function FeesForm({ initial, onSaved }: { initial?: FeeProfile; onSaved: (profil
       <legend>Despesas adicionais</legend>
       <p className="op-muted">Cadastre somente despesas que variam conforme a venda. Se o frete já entra nas taxas obrigatórias, deixe esse valor apenas lá.</p>
       {draft.conditional_expenses.map((expense, index) => <section className="op-fee-row" key={index} aria-label={'Despesa ' + (index + 1)}>
-        <div className="op-grid op-simulation-fields">
+        <div className="op-grid op-simulation-fields op-conditional-expenses-grid">
           <TextInput label="Nome da despesa" value={expense.name} maxLength={180} onChange={name => expenseChange(index, { name })} required error={fields['conditional_expenses.' + index + '.name']} />
           <PercentageInput label="Percentual sobre o preço com desconto" value={expense.percent} onChange={percent => expenseChange(index, { percent })} required />
           <CurrencyInput label="Valor fixo" value={expense.fixed_amount} onChange={fixed_amount => expenseChange(index, { fixed_amount })} required />
