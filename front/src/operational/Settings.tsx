@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react'
+import { Plus } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { ApiError } from '../api/client'
 import { useFormAction } from '../api/hooks'
 import type { Rule } from '../pages/trading/types'
-import { strategyName } from '../pages/trading/PricingCalculator'
+import { strategyName } from './strategies'
 import { discountSteps, usePreferences } from './preferences'
 import { RuleDrawer } from './RuleEditor'
 import { Button, CurrencyInput, Pager, PercentageInput, Status, TextInput, canonicalDecimal, useQuery, type Page } from './ui'
@@ -98,48 +99,63 @@ function FeesForm({ initial, onSaved }: { initial?: FeeProfile; onSaved: (profil
     {!initial && <p className="op-notice">Configure as taxas da sua loja para calcular o ganho estimado por venda.</p>}
     <Status error={error || form.error || undefined} />
     {form.success && <p role="status">{form.success}</p>}
-    <fieldset disabled={!admin || form.busy} className="op-fee-fieldset">
-      <legend>Despesas obrigatórias</legend>
+    <fieldset disabled={!admin || form.busy} className="op-fee-fieldset" aria-labelledby="required-fees-heading">
+      <h3 className="op-fee-heading" id="required-fees-heading">Taxas obrigatórias</h3>
+      <p className="op-muted">Informe as cobranças aplicadas em toda venda. O limite monetário restringe somente a parte percentual.</p>
       <div className="op-grid op-simulation-fields">
-        <PercentageInput label="Taxa percentual obrigatória" value={draft.mandatory_percent} onChange={value => change('mandatory_percent', value)} required error={fields.mandatory_percent} />
-        <CurrencyInput label="Taxa fixa obrigatória" value={draft.mandatory_fixed_fee} onChange={value => change('mandatory_fixed_fee', value)} required error={fields.mandatory_fixed_fee} />
-        <CurrencyInput label="Limite da taxa percentual (opcional)" value={draft.mandatory_percent_cap || ''} onChange={value => change('mandatory_percent_cap', value || null)} error={fields.mandatory_percent_cap} />
+        <PercentageInput label="Taxa percentual obrigatória" value={draft.mandatory_percent} onChange={value => change('mandatory_percent', value)} required error={fields.mandatory_percent}
+          help="Percentual descontado do preço da venda. Ex.: 5% de um preço de R$ 100 corresponde a R$ 5." />
+        <CurrencyInput label="Taxa fixa obrigatória" value={draft.mandatory_fixed_fee} onChange={value => change('mandatory_fixed_fee', value)} required error={fields.mandatory_fixed_fee}
+          help="Valor em reais descontado uma vez em cada venda." />
+        <CurrencyInput label="Limite monetário da taxa percentual (opcional)" value={draft.mandatory_percent_cap || ''} onChange={value => change('mandatory_percent_cap', value || null)} error={fields.mandatory_percent_cap}
+          help="Valor máximo, em reais, cobrado pela taxa percentual. Não limita a taxa fixa." />
       </div>
     </fieldset>
-    <fieldset disabled={!admin || form.busy} className="op-fee-fieldset">
-      <legend>Faixas de preço com desconto</legend>
-      <p className="op-muted">A primeira faixa começa em R$ 0,00. A última fica sem limite superior.</p>
+    <fieldset disabled={!admin || form.busy} className="op-fee-fieldset" aria-labelledby="fee-bands-heading">
+      <div className="op-fee-heading">
+        <h3 id="fee-bands-heading">Comissões por faixa de preço</h3>
+        {admin && <Button tone="secondary" disabled={draft.bands.length >= 50} onClick={addBand}><Plus size={16} aria-hidden="true" />Adicionar faixa</Button>}
+      </div>
+      <p className="op-muted">A faixa é escolhida pelo preço após desconto. O limite inicial está incluído e o final não; a primeira começa em R$ 0,00 e a última não tem limite superior.</p>
       {draft.bands.map((band, index) => <section className="op-fee-row" key={index} aria-label={'Faixa ' + (index + 1)}>
         <div className="op-grid op-simulation-fields">
-          <CurrencyInput label="A partir de" value={band.minimum_price} onChange={value => {
+          <CurrencyInput label="Preço a partir de (R$)" value={band.minimum_price} onChange={value => {
             const bands = draft.bands.map((row, i) => i === index ? { ...row, minimum_price: value } : i === index - 1 ? { ...row, maximum_price: value } : row)
             change('bands', bands)
           }} disabled={index === 0} required error={fields['bands.' + index + '.minimum_price']} />
-          {index < draft.bands.length - 1 ? <CurrencyInput label="Até (limite exclusivo)" value={band.maximum_price || ''} onChange={value => {
+          {index < draft.bands.length - 1 ? <CurrencyInput label="Até (R$, limite não incluído)" value={band.maximum_price || ''} onChange={value => {
             const bands = draft.bands.map((row, i) => i === index ? { ...row, maximum_price: value } : i === index + 1 ? { ...row, minimum_price: value } : row)
             change('bands', bands)
-          }} required error={fields['bands.' + index + '.maximum_price']} /> : <p className="op-muted">Sem limite superior</p>}
-          <PercentageInput label="Comissão" value={band.commission_percent} onChange={commission_percent => bandChange(index, { commission_percent })} required error={fields['bands.' + index + '.commission_percent']} />
-          <CurrencyInput label="Tarifa fixa" value={band.fixed_fee} onChange={fixed_fee => bandChange(index, { fixed_fee })} required error={fields['bands.' + index + '.fixed_fee']} />
+          }} required error={fields['bands.' + index + '.maximum_price']} /> : <div className="op-field op-fee-open-ended">
+            <span>Até (limite superior)</span><span>Sem limite superior</span>
+          </div>}
+          <PercentageInput label="Comissão (%)" value={band.commission_percent} onChange={commission_percent => bandChange(index, { commission_percent })} required error={fields['bands.' + index + '.commission_percent']}
+            help="Percentual descontado do preço da venda após o desconto." />
+          <CurrencyInput label="Tarifa fixa (R$)" value={band.fixed_fee} onChange={fixed_fee => bandChange(index, { fixed_fee })} required error={fields['bands.' + index + '.fixed_fee']}
+            help="Valor fixo descontado em cada venda dentro desta faixa." />
         </div>
         {admin && draft.bands.length > 1 && index > 0 && <Button tone="secondary" onClick={() => removeBand(index)}>Remover faixa</Button>}
       </section>)}
-      {admin && <Button tone="secondary" disabled={draft.bands.length >= 50} onClick={addBand}>Adicionar faixa</Button>}
     </fieldset>
-    <fieldset disabled={!admin || form.busy} className="op-fee-fieldset">
-      <legend>Despesas adicionais</legend>
-      <p className="op-muted">Cadastre somente despesas que variam conforme a venda. Se o frete já entra nas taxas obrigatórias, deixe esse valor apenas lá.</p>
+    <fieldset disabled={!admin || form.busy} className="op-fee-fieldset" aria-labelledby="additional-expenses-heading">
+      <div className="op-fee-heading">
+        <h3 id="additional-expenses-heading">Despesas adicionais</h3>
+        {admin && <Button tone="secondary" disabled={draft.conditional_expenses.length >= 10}
+          onClick={() => change('conditional_expenses', [...draft.conditional_expenses, initialExpense])}><Plus size={16} aria-hidden="true" />Adicionar despesa</Button>}
+      </div>
+      <p className="op-muted">São valores variáveis considerados nas simulações quando você inclui cada despesa. Não fazem parte das taxas obrigatórias. Cadastre o frete em apenas um dos grupos.</p>
       {draft.conditional_expenses.map((expense, index) => <section className="op-fee-row" key={index} aria-label={'Despesa ' + (index + 1)}>
         <div className="op-grid op-simulation-fields op-conditional-expenses-grid">
           <TextInput label="Nome da despesa" value={expense.name} maxLength={180} onChange={name => expenseChange(index, { name })} required error={fields['conditional_expenses.' + index + '.name']} />
-          <PercentageInput label="Percentual sobre o preço com desconto" value={expense.percent} onChange={percent => expenseChange(index, { percent })} required />
-          <CurrencyInput label="Valor fixo" value={expense.fixed_amount} onChange={fixed_amount => expenseChange(index, { fixed_amount })} required />
-          <CurrencyInput label="Limite percentual (opcional)" value={expense.percent_cap || ''} onChange={value => expenseChange(index, { percent_cap: value || null })} />
+          <PercentageInput label="Percentual sobre preço com desconto (%)" value={expense.percent} onChange={percent => expenseChange(index, { percent })} required
+            help="Percentual descontado do preço após a promoção." />
+          <CurrencyInput label="Valor fixo por venda (R$)" value={expense.fixed_amount} onChange={fixed_amount => expenseChange(index, { fixed_amount })} required
+            help="Valor em reais descontado em cada cenário que inclui esta despesa." />
+          <CurrencyInput label="Limite monetário do percentual (opcional)" value={expense.percent_cap || ''} onChange={value => expenseChange(index, { percent_cap: value || null })}
+            help="Valor máximo, em reais, cobrado pela parte percentual. Não limita o valor fixo." />
         </div>
         {admin && <Button tone="secondary" onClick={() => change('conditional_expenses', draft.conditional_expenses.filter((_, row) => row !== index))}>Remover despesa</Button>}
       </section>)}
-      {admin && <Button tone="secondary" disabled={draft.conditional_expenses.length >= 10}
-        onClick={() => change('conditional_expenses', [...draft.conditional_expenses, initialExpense])}>Adicionar despesa</Button>}
     </fieldset>
     {admin && <div className="op-actions"><Button tone="primary" type="submit" disabled={form.busy}>{form.busy ? 'Salvando...' : 'Salvar taxas'}</Button></div>}
   </form>

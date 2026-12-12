@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from '../auth/AuthProvider'
 import { OperationalHome, OperationalLayout, ThemeSelect } from './OperationalLayout'
 import { ProductEditor, ProductList } from './Products'
+import { Settings } from './Settings'
 import { Supplies } from './Supplies'
 import { Button, CopyPrice, CurrencyInput, IntegerInput, PercentageInput, QuantityInput, useQuery } from './ui'
 import { canonicalDecimal, numericPaste } from './numbers'
@@ -21,6 +22,8 @@ const units = [
 const material = { id: 'm1', name: 'Resina', purchase_cost: '70.00', purchase_quantity: '1.000000', purchase_unit_code: 'kg', unit_cost: '70.00', product_count: 2 }
 const stage = { id: 's1', name: 'Corte', cost_per_unit: '5.00', description: null, product_count: 1 }
 const rule = { id: 'r1', name: 'Acréscimo de 25%', strategy_key: 'markup_percent', parameters: { percentage: '25', rounding: 'none' } }
+const feeProfile = { id: 'fee', marketplace_key: 'tiktok_shop', mandatory_percent: '5.000000', mandatory_fixed_fee: '1.00', mandatory_percent_cap: '10.00',
+  bands: [{ minimum_price: '0.00', maximum_price: null, commission_percent: '10.000000', fixed_fee: '2.00' }], conditional_expenses: [] }
 const product = { id: 'p1', name: 'Peça artesanal', sku: 'PECA', description: null, archived_at: null,
   pricing_rule_id: rule.id, pricing_rule: rule, materials: [{ material_id: material.id, quantity: '125', unit_code: 'g' }],
   production_stages: [{ stage, quantity: '1' }], material_records: [material] }
@@ -64,7 +67,7 @@ function mount(path: string) {
       <Route path="produtos/novo" element={<ProductEditor />} />
       <Route path="produtos/:id" element={<ProductEditor />} />
       <Route path="insumos" element={<Supplies />} />
-      <Route path="configuracoes" element={<Config />} />
+      <Route path="configuracoes" element={<><Settings /><Config /></>} />
     </Route>
     <Route index element={<h1>Administração</h1>} />
   </Routes></AuthProvider> }], { initialEntries: [path] })
@@ -85,6 +88,37 @@ beforeEach(() => {
 })
 
 describe('inputs operacionais', () => {
+  it('oculta zeros decimais finais na visualização sem alterar a precisão original', async () => {
+    const person = userEvent.setup()
+    function LoadedValues() {
+      const [rate, setRate] = useState('10.000000')
+      const [fraction, setFraction] = useState('0.125000')
+      const [amount, setAmount] = useState('12.340000')
+      return <div>
+        <PercentageInput label="Taxa" value={rate} scale={12} onChange={setRate} />
+        <PercentageInput label="Fração" value={fraction} scale={12} onChange={setFraction} />
+        <CurrencyInput label="Valor monetário" value={amount} scale={12} onChange={setAmount} />
+        <output data-testid="loaded-values">{[rate, fraction, amount].join('|')}</output>
+      </div>
+    }
+    render(<LoadedValues />)
+
+    const rate = screen.getByLabelText('Taxa')
+    const fraction = screen.getByLabelText('Fração')
+    const amount = screen.getByLabelText('Valor monetário')
+    expect(rate).toHaveValue('10')
+    expect(fraction).toHaveValue('0,125')
+    expect(amount).toHaveValue('12,34')
+    await person.click(rate)
+    expect(rate).toHaveValue('10')
+    expect(screen.getByTestId('loaded-values')).toHaveTextContent('10.000000|0.125000|12.340000')
+    await person.click(amount)
+    expect(amount).toHaveValue('12,340000')
+    fireEvent.blur(amount)
+    expect(amount).toHaveValue('12,34')
+    expect(screen.getByTestId('loaded-values')).toHaveTextContent('10.000000|0.125000|12.340000')
+  })
+
   function Fields() {
     const [price, setPrice] = useState('')
     const [quantity, setQuantity] = useState('')
@@ -217,6 +251,31 @@ it('mantém preferências por usuário e respeita a ordem do menu', async () => 
   await screen.findByRole('heading', { name: 'O que vamos fazer hoje?' })
   expect(reopened.container.querySelector('.op')).toHaveAttribute('data-theme', 'dark')
   expect(reopened.container.querySelector('.op')).toHaveAttribute('data-economy', 'true')
+})
+
+it('explica taxas e limites e organiza as ações de faixas e despesas no cabeçalho', async () => {
+  const person = userEvent.setup()
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).endsWith('/marketplace-fee-profiles')) return json([feeProfile])
+    return baseline(target, init)
+  })
+  mount('/operacao/configuracoes?aba=taxas')
+
+  expect(await screen.findByLabelText('Taxa percentual obrigatória')).toHaveAccessibleDescription(/percentual descontado/i)
+  expect(screen.getByLabelText('Taxa fixa obrigatória')).toHaveAccessibleDescription(/valor em reais descontado uma vez/i)
+  expect(screen.getByLabelText('Limite monetário da taxa percentual (opcional)')).toHaveAccessibleDescription(/não limita a taxa fixa/i)
+
+  const bands = screen.getByRole('group', { name: 'Comissões por faixa de preço' })
+  await person.click(within(bands).getByRole('button', { name: /Adicionar faixa/ }))
+  expect(within(bands).getByRole('region', { name: 'Faixa 2' })).toBeVisible()
+  expect(within(within(bands).getByRole('region', { name: 'Faixa 1' })).getByLabelText('Comissão (%)'))
+    .toHaveAccessibleDescription(/preço da venda após o desconto/)
+
+  const expenses = screen.getByRole('group', { name: 'Despesas adicionais' })
+  await person.click(within(expenses).getByRole('button', { name: /Adicionar despesa/ }))
+  const expense = within(expenses).getByRole('region', { name: 'Despesa 1' })
+  expect(within(expense).getByLabelText('Valor fixo por venda (R$)')).toHaveAccessibleDescription(/cada cenário que inclui/)
+  expect(within(expense).getByLabelText('Limite monetário do percentual (opcional)')).toHaveAccessibleDescription(/não limita o valor fixo/i)
 })
 
 it('preserva o produto durante o drawer, converte consumo via API e salva a composição em uma requisição', async () => {

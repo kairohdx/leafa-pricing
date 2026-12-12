@@ -8,11 +8,11 @@ import {
   createRuleConfiguration,
   isRoundingPolicy,
   isStrategyKey,
-  strategies,
   updateConfigurationField,
   updateConfigurationRounding,
 } from '../pages/trading/PricingCalculator'
 import type { Rule, RuleConfiguration, StrategyKey } from '../pages/trading/types'
+import { operationalStrategies, roundingDescription, strategyDescription, strategyExample, strategyFieldLabel } from './strategies'
 import { Button, CurrencyInput, Drawer, LayerCancel, PercentageInput, QuantityInput, SelectInput, Status, TextArea, TextInput } from './ui'
 
 export type RuleDraft = RuleConfiguration
@@ -28,43 +28,44 @@ export function RuleFields({ value, onChange, errors = {} }: { value: RuleDraft;
   return <div className="op-stack">
     <SelectInput label="Como calcular o preço" value={value.strategy_key} onChange={key => {
       if (isStrategyKey(key)) { setTouched({}); onChange(ruleDraft(key)) }
-    }} help={strategies[value.strategy_key].description}
-      error={errors.strategy_key} required>
-      {Object.entries(strategies).map(([key, option]) => <option value={key} key={key}>{option.name}</option>)}
+    }} error={errors.strategy_key} required>
+      {Object.entries(operationalStrategies).map(([key, option]) => <option value={key} key={key}>{option.name}</option>)}
     </SelectInput>
+    <div className="op-rule-explanation" aria-label="Exemplo da estratégia selecionada">
+      <p>{strategyDescription(value)}</p>
+      <p><strong>Exemplo:</strong> {strategyExample(value)}</p>
+    </div>
     {value.strategy_key === 'margin_fees' && <>
       <SelectInput label="Origem das taxas" value={value.parameters.fee_source} onChange={source => {
         if (source === 'manual' || source === 'profile') onChange(changeFeeSource(value, source))
       }}>
         <option value="manual">Taxas manuais</option><option value="profile">Perfil comercial da empresa</option>
       </SelectInput>
-      {value.parameters.fee_source === 'profile' && <p className="op-muted">As taxas obrigatórias do perfil comercial da empresa serão aplicadas automaticamente.</p>}
     </>}
-    {value.strategy_key === 'markup_fees' && <p className="op-muted">
-      As taxas obrigatórias do perfil comercial da empresa são consideradas automaticamente.
-    </p>}
     {fields.map(({ key, label, kind, value: fieldValue }) => {
+      const visibleLabel = strategyFieldLabel(value.strategy_key, key, label)
       const fieldError = errors['parameters.' + key]
         || (touched[key] ? configurationErrors(value)['parameters.' + key] : undefined)
       const onFieldChange = (text: string) => {
         setTouched(previous => ({ ...previous, [key]: true }))
         onChange(updateConfigurationField(value, key, text))
       }
-      if (kind === 'money') return <CurrencyInput key={key} label={label} value={fieldValue} scale={12}
+      if (kind === 'money') return <CurrencyInput key={key} label={visibleLabel} value={fieldValue} scale={12}
         max="92233720368547758.07" error={fieldError} required onChange={onFieldChange} />
-      if (kind === 'number') return <QuantityInput key={key} label={label} value={fieldValue} scale={12}
+      if (kind === 'number') return <QuantityInput key={key} label={visibleLabel} value={fieldValue} scale={12}
         max="92233720368547758.07" error={fieldError} required onChange={onFieldChange} />
-      return <PercentageInput key={key} label={label} value={fieldValue} scale={12}
+      return <PercentageInput key={key} label={visibleLabel} value={fieldValue} scale={12}
         max={key === 'margin' || key === 'fees' ? '100' : '92233720368547758.07'}
         error={fieldError} required onChange={onFieldChange} />
     })}
-    <SelectInput label="Arredondamento do preço anunciado" help="Define a terminação do preço sugerido, sem alterar os valores derivados de descontos."
+    <SelectInput label="Arredondamento do preço anunciado"
       value={value.parameters.rounding} onChange={rounding => {
         if (isRoundingPolicy(rounding)) onChange(updateConfigurationRounding(value, rounding))
       }}>
       <option value="none">Sem terminação comercial</option><option value="integer">Valor inteiro</option>
       <option value="ending_90">Terminar em ,90</option><option value="ending_99">Terminar em ,99</option>
     </SelectInput>
+    <p className="op-muted">{roundingDescription(value)}</p>
   </div>
 }
 

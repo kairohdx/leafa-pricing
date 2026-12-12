@@ -14,16 +14,12 @@ const withoutRule = 'Selecione uma regra de preço para calcular o preço de ref
 const unavailable = 'Não foi possível calcular o preço com os dados atuais. Confira os custos e a regra de preço.'
 const pendingMessage = 'Você alterou alguns valores. Calcule novamente para atualizar o resultado.'
 const loss = 'Com esse preço, você terá prejuízo por unidade vendida, considerando os custos e taxas informados.'
-const gainHelp = 'Valor que sobra após descontar o custo do produto e as taxas e despesas consideradas nesta simulação.'
+const gainHelp = 'Valor estimado após descontar o custo do produto e as taxas e despesas consideradas nesta simulação.'
 const percent = (value: string) => canonicalDecimal(value, { scale: 6, max: '100', allowZero: true })
 const percentage = (value: string) => decimal(value) + '%'
-function extendedCost(value: string) {
-  const [whole, fraction = ''] = decimal(value).split(',')
-  const visibleFraction = fraction.slice(0, 6).replace(/0+$/, '')
-  return {
-    value: whole + (visibleFraction ? ',' + visibleFraction : ''),
-    hasExtendedPrecision: /[1-9]/.test(fraction.slice(2)),
-  }
+function hasExtendedPrecision(value: string) {
+  const fraction = value.split('.')[1] || ''
+  return /[1-9]/.test(fraction.slice(2))
 }
 const truncatedPercentage = (value: string) => {
   const [whole, fraction = ''] = value.split('.')
@@ -67,7 +63,7 @@ function SettlementDetails({ settlement, title, totalCost, showGainHelp = true }
   totalCost?: string | null
   showGainHelp?: boolean
 }) {
-  const cost = totalCost == null ? undefined : extendedCost(totalCost)
+  const costHasExtendedPrecision = totalCost != null && hasExtendedPrecision(totalCost)
   const costs = [
     { name: 'Comissão', amount: settlement.commission },
     { name: 'Tarifa fixa', amount: settlement.fixed_fee },
@@ -77,11 +73,10 @@ function SettlementDetails({ settlement, title, totalCost, showGainHelp = true }
   ].filter(row => hasAmount(row.amount))
   return <details className="op-settlement"><summary>{title || 'Entender o cálculo'}</summary>
     <dl className="op-calculation">{costs.map((row, index) => <div key={index}><dt>{row.name}</dt><dd>{money(row.amount)}</dd></div>)}
-      {cost && <div><dt>{cost.hasExtendedPrecision ? 'Custo com precisão estendida' : 'Custo informado pelo backend'}</dt><dd>R$ {cost.value}</dd></div>}
-      <div><dt>Recebimento após taxas obrigatórias</dt><dd>{money(settlement.estimated_receipt)}</dd></div></dl>
-    {cost && <p className="op-muted">{cost.hasExtendedPrecision
-      ? 'O cálculo utiliza a precisão integral do custo. O arredondamento para centavos é apenas visual.'
-      : 'O contrato atual retorna o custo com duas casas decimais; a precisão integral usada internamente não está disponível nesta resposta.'}</p>}
+      {totalCost != null && <div><dt>Custo do produto</dt><dd>{money(totalCost)}</dd></div>}
+      <div><dt>Recebimento após comissão e taxas obrigatórias</dt><dd>{money(settlement.estimated_receipt)}</dd></div></dl>
+    <p className="op-muted">O recebimento após comissão e taxas obrigatórias não desconta o custo do produto nem as despesas adicionais.</p>
+    {costHasExtendedPrecision && <p className="op-muted">Os valores exibidos são arredondados para facilitar a leitura. Os cálculos utilizam a precisão original dos custos.</p>}
     {showGainHelp && <p className="op-muted">{gainHelp}</p>}
   </details>
 }
@@ -404,7 +399,7 @@ function CustomPricing({ product, profile, onChooseAnother }: {
         <SelectInput label="Tipo de ganho desejado" value={draft.kind} onChange={kind => {
           if (kind === 'fixed' || kind === 'markup_percent') setDraft(current => ({ ...current, kind, goal: '' }))
         }}>
-          <option value="fixed">Ganho fixo</option><option value="markup_percent">Acréscimo sobre o custo</option>
+          <option value="fixed">Ganho fixo</option><option value="markup_percent">Percentual de acréscimo sobre o custo</option>
         </SelectInput>
         {draft.kind === 'fixed' ? <CurrencyInput label="Ganho desejado" value={draft.goal} onChange={value => change('goal', value)} />
           : <PercentageInput label="Ganho desejado" value={draft.goal} max="1000000000000" onChange={value => change('goal', value)} />}

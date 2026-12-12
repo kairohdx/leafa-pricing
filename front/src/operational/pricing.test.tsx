@@ -166,8 +166,8 @@ it('sends a typed temporary markup-with-fees override to the catalog simulation'
   expect(screen.getByRole('button', { name: /Escolher outro produto/ })).toBeVisible()
   await person.click(await screen.findByLabelText('Usar uma regra temporária'))
   await person.selectOptions(screen.getByLabelText('Como calcular o preço'), 'markup_fees')
-  await person.clear(screen.getByLabelText('Markup sobre custo (%)'))
-  await person.type(screen.getByLabelText('Markup sobre custo (%)'), '30')
+  await person.clear(screen.getByLabelText('Acréscimo sobre custo total (%)'))
+  await person.type(screen.getByLabelText('Acréscimo sobre custo total (%)'), '30')
 
   await waitFor(() => {
     const request = fetchMock.mock.calls.find(([path, options]) => {
@@ -233,9 +233,11 @@ it('truncates discount limits and displays up to six backend-provided cost decim
   expect(screen.queryByText('34,13%')).not.toBeInTheDocument()
 
   await userEvent.click(screen.getByText(/Entender o cálculo/))
-  expect(await screen.findByText('R$ 16,212805')).toBeVisible()
-  expect(screen.getByText('Custo com precisão estendida')).toBeVisible()
-  expect(screen.getByText('O cálculo utiliza a precisão integral do custo. O arredondamento para centavos é apenas visual.')).toBeVisible()
+  expect(await screen.findByText('R$ 16,21')).toBeVisible()
+  expect(screen.getByText('Custo do produto', { selector: 'dt' })).toBeVisible()
+  expect(screen.getByText('Os valores exibidos são arredondados para facilitar a leitura. Os cálculos utilizam a precisão original dos custos.')).toBeVisible()
+  expect(screen.getByText('Recebimento após comissão e taxas obrigatórias')).toBeVisible()
+  expect(screen.getByText('O recebimento após comissão e taxas obrigatórias não desconta o custo do produto nem as despesas adicionais.')).toBeVisible()
   expect(screen.queryByText(/16,212805309734/)).not.toBeInTheDocument()
 })
 
@@ -249,9 +251,9 @@ it('reports when the backend contract returns only cents instead of extended cos
   mount(false)
   await userEvent.click(await screen.findByRole('button', { name: 'Camiseta' }))
   await userEvent.click(await screen.findByText(/Entender o cálculo/))
-  expect(await screen.findByText('Custo informado pelo backend')).toBeVisible()
-  expect(screen.queryByText('Custo com precisão estendida')).not.toBeInTheDocument()
-  expect(screen.getByText('O contrato atual retorna o custo com duas casas decimais; a precisão integral usada internamente não está disponível nesta resposta.')).toBeVisible()
+  expect(await screen.findByText('Custo do produto', { selector: 'dt' })).toBeVisible()
+  expect(screen.queryByText(/backend|API|contrato/i)).not.toBeInTheDocument()
+  expect(screen.queryByText('Os valores exibidos são arredondados para facilitar a leitura. Os cálculos utilizam a precisão original dos custos.')).not.toBeInTheDocument()
 })
 
 it('lets mouse and keyboard select table rows without changing applied discount or expenses', async () => {

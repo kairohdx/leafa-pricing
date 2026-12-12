@@ -7,8 +7,9 @@ import type { Product } from '../pages/catalog/types'
 import { Picker, UnitField, useList, useUnits, type OperationalMaterial, type OperationalStage } from './catalog'
 import { usePreferences } from './preferences'
 import { RuleDrawer, type Rule } from './RuleEditor'
-import { configurationRows, strategies, strategyName } from '../pages/trading/PricingCalculator'
+import { configurationRows } from '../pages/trading/PricingCalculator'
 import { MaterialDrawer, StageDrawer } from './Supplies'
+import { strategyDescription, strategyFieldLabel, strategyName } from './strategies'
 import { Button, Dialog, GuardChanges, Pager, PercentageInput, QuantityInput, SearchInput, SkuInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery } from './ui'
 
 const listPath = '/operacao/produtos'
@@ -298,9 +299,7 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
   }
   const materialAmount = (id: string) => preview?.materials.find(row => row.material_id === id)?.cost
   const stageAmount = (id: string) => preview?.production_stages.find(row => row.production_stage_id === id)?.cost
-  const selectedStrategy = draft.rule
-    ? strategies[draft.rule.strategy_key]
-    : undefined
+  const selectedStrategy = draft.rule ? strategyDescription(draft.rule) : undefined
   const dirty = JSON.stringify(initial) !== JSON.stringify(draft) || discount !== simulation.referenceDiscount
 
   return <>
@@ -383,9 +382,9 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
             {draft.rule ? <section className="op-composition-row">
               <div className="op-list-heading"><h3>{draft.rule.name}</h3><Button onClick={() => { invalidateFrom(3); setDraft(previous => ({ ...previous, rule: null })) }}>Remover regra</Button></div>
               {draft.rule.archived_at && <p className="op-warning">Esta regra foi desativada.</p>}
-              <p>{selectedStrategy?.description ?? 'Selecione uma regra para calcular o preço de referência.'}</p>
+              <p>{selectedStrategy ?? 'Selecione uma regra para calcular o preço de referência.'}</p>
               {draft.rule && <dl className="op-metrics">{configurationRows(draft.rule).map(({ label, value, kind }) =>
-                <div key={label}><dt>{label}</dt><dd>{kind === 'money' ? money(value)
+                <div key={label}><dt>{strategyFieldLabel(draft.rule!.strategy_key, label, label)}</dt><dd>{kind === 'money' ? money(value)
                   : kind === 'number' ? decimal(value) + '×'
                     : kind === 'percentage' ? decimal(value) + '%' : value}</dd></div>)}</dl>}
             </section> : <p className="op-notice">Selecione uma regra de preço para calcular o preço de referência.</p>}

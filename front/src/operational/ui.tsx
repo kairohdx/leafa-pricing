@@ -130,7 +130,9 @@ function NumericInput({ kind, label, value, onChange, help, error, scale = 6, ma
     || (visited && !value && props.required && 'Preencha este campo.')
     || (visited && value && normalized == null && (scale === 0 ? 'Informe um número inteiro válido.' : 'Informe um valor válido com até ' + scale + ' casas decimais.'))
     || undefined
-  const formatted = normalized == null ? value : formatInput(normalized, kind === 'currency' ? Math.min(2, scale) : 0)
+  const formatted = normalized == null ? value : kind === 'currency'
+    ? money(normalized).replace(/^R\$\s*/, '')
+    : formatInput(kind === 'percentage' ? trimDecimalZeros(normalized) : normalized, 0)
   const invalidValue = Boolean(value && normalized == null)
   useEffect(() => {
     input.current?.setCustomValidity(invalidValue ? 'Confira o valor informado.' : '')
@@ -154,7 +156,8 @@ function NumericInput({ kind, label, value, onChange, help, error, scale = 6, ma
           change('')
         } else {
           clearedZero.current = false
-          setEditing(normalized?.replace('.', ',') ?? value)
+          const focusedValue = normalized && kind === 'percentage' ? trimDecimalZeros(normalized) : normalized
+          setEditing(focusedValue?.replace('.', ',') ?? value)
         }
       }}
       onBlur={() => {
@@ -191,6 +194,12 @@ function formatInput(canonical: string, minimumFraction: number) {
   const [whole, fraction = ''] = canonical.split('.')
   const digits = fraction.padEnd(minimumFraction, '0')
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (digits ? ',' + digits : '')
+}
+
+function trimDecimalZeros(canonical: string) {
+  const [whole, fraction = ''] = canonical.split('.')
+  const significantFraction = fraction.replace(/0+$/, '')
+  return whole + (significantFraction ? '.' + significantFraction : '')
 }
 
 export function CurrencyInput(props: NumericProps) {
