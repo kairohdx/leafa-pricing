@@ -17,6 +17,7 @@ from app.modules.pricing.commercial import (
 )
 from app.modules.pricing.engine import PricingEngine
 from app.modules.pricing.money import money_text
+from app.modules.pricing.solver import effective_price
 from app.modules.pricing.models import PricingRule
 from app.modules.production import service as production_service
 from app.modules.production.models import ProductionStage, ProductProductionStage
@@ -221,7 +222,7 @@ def preview_product(db, auth, data):
     return {
         "total_cost": money_text(total) if total is not None else None,
         "reference_price": reference,
-        "effective_price": money_text(PricingEngine.effective_price(reference, data.discount)) if reference is not None else None,
+        "effective_price": money_text(effective_price(reference, data.discount)) if reference is not None else None,
         "estimated_gain": gain,
         "reason": reason,
         "materials": material_rows,

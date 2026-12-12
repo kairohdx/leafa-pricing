@@ -4,12 +4,12 @@ import pytest
 from decimal import Decimal
 
 
-from app.modules.pricing.engine import (
+from app.modules.pricing.engine import PricingEngine
+from app.modules.pricing.solver import (
     _first_commercial_cents,
     _RATE_DENOMINATOR,
     _HALF_RATE,
     _resolve_commercial_price,
-    PricingEngine,
 )
 from app.modules.pricing.domain import FeeBand, FeeProfile
 

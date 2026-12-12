@@ -8,6 +8,7 @@ from app.modules.pricing.domain import (
     FeeProfile,
 )
 from app.modules.pricing.engine import PricingEngine
+from app.modules.pricing.solver import effective_price
 
 
 PROFILE = FeeProfile((
@@ -18,7 +19,7 @@ BANDS = PROFILE.bands
 
 
 def test_effective_price_and_fee_band_boundaries():
-    assert PricingEngine.effective_price("100.00", "25") == D("75.00")
+    assert effective_price("100.00", "25") == D("75.00")
     low = PricingEngine.simulate(D("13"), D("49.99"), D("0"), PROFILE)
     high = PricingEngine.simulate(D("13"), D("50.00"), D("0"), PROFILE)
     assert low["fee_band"]["maximum_price"] == "50.00"
@@ -84,7 +85,7 @@ def test_solver_checks_every_band_when_profit_is_not_monotonic_across_threshold(
 @pytest.mark.parametrize("discount", ["-1", "100.000001", "NaN"])
 def test_effective_price_rejects_invalid_discounts(discount):
     with pytest.raises(ValueError):
-        PricingEngine.effective_price("10.00", discount)
+        effective_price("10.00", discount)
 
 
 def test_engine_rejects_gaps_and_percentages_that_cannot_be_inverted():
