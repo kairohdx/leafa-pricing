@@ -2,7 +2,6 @@ from collections.abc import Sequence
 from decimal import (
     Decimal,
     ROUND_CEILING,
-    ROUND_FLOOR,
     ROUND_HALF_UP,
     localcontext,
 )
@@ -17,8 +16,10 @@ from app.modules.pricing.domain import (
 from app.modules.pricing.money import MAX_MONEY, decimal
 
 
-# Decimal percentages accept up to 12 fractional places. Divide by 100 to get a rate.
-_RATE_DENOMINATOR = 10**14
+# Decimal percentages accept up to 12 fractional places. The extra factor of
+# 100 converts percentage points to a fractional rate in cent calculations.
+_RATE_SCALE = 10**12
+_RATE_DENOMINATOR = _RATE_SCALE * 100
 _HALF_RATE = _RATE_DENOMINATOR // 2
 
 
@@ -247,7 +248,7 @@ def _split_capped_rates(
     capped_rates: list[tuple[int, int | None, int | None]] = []
 
     for percent, maximum in fees:
-        rate = int(percent * (10**12))
+        rate = int(percent * _RATE_SCALE)
 
         if not rate:
             continue
@@ -305,9 +306,8 @@ def first_gain_cents(
     capped_rates, boundaries = _split_capped_rates(fees, low, high)
     with localcontext() as context:
         context.prec = 60
-        threshold = (cost + target + fixed) * 100 - Decimal("0.5")
-        goal = (int(threshold.to_integral_value(rounding=ROUND_CEILING)) if target else
-                int(threshold.to_integral_value(rounding=ROUND_FLOOR)) + 1)
+        threshold = (cost + target + fixed) * 100
+        goal = int(threshold.to_integral_value(rounding=ROUND_CEILING))
     for left, right in zip(boundaries, boundaries[1:]):
         rates = [rate for rate, start, _ in capped_rates if start is None or start > left]
         capped = sum(
@@ -331,7 +331,7 @@ def resolve_commercial_price(
     *,
     rounding: str = "none",
 ) -> Decimal | None:
-    step, offset = _commercial_price_grid(rounding)
+    grids = _commercial_price_grid(rounding)
     retained_ratio = (
         1 - _commercial_margin_ratio(strategy, percentage))
 
@@ -359,6 +359,7 @@ def resolve_commercial_price(
 
         capped_rates, boundaries = _split_capped_rates(fees, low, high)
 
+        band_found: int | None = None
         for left, right in zip(
             boundaries, boundaries[1:]
         ):
@@ -375,37 +376,42 @@ def resolve_commercial_price(
                 and amount is not None
             )
 
-            found = _first_commercial_cents(
-                low=left,
-                high=right - 1,
-                rates=rates,
-                retained_ratio=retained_ratio,
-                fixed_cost_cents=fixed + capped,
-                step=step,
-                offset=offset,
-            )
+            for step, offset in grids:
+                found = _first_commercial_cents(
+                    low=left,
+                    high=right - 1,
+                    rates=rates,
+                    retained_ratio=retained_ratio,
+                    fixed_cost_cents=fixed + capped,
+                    step=step,
+                    offset=offset,
+                )
+                if found is not None and (
+                    band_found is None or found < band_found
+                ):
+                    band_found = found
 
-            if found is not None:
-                return Decimal(found) / 100
+        if band_found is not None:
+            return Decimal(band_found) / 100
 
     return None
 
 
 def _commercial_price_grid(
     rounding: str,
-) -> tuple[int, int]:
+) -> tuple[tuple[int, int], ...]:
     match rounding:
         case "none":
-            return 1, 0
+            return ((1, 0),)
 
         case "integer":
-            return 100, 0
+            return ((100, 0),)
 
         case "ending_90":
-            return 100, 90
+            return tuple((100, offset) for offset in range(90, 100))
 
         case "ending_99":
-            return 100, 99
+            return ((100, 99),)
 
         case _:
             raise ValueError("Arredondamento inválido.")

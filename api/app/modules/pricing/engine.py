@@ -1,5 +1,5 @@
 """Coordinate pricing calculations over typed domain inputs and results."""
-from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP, localcontext
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 from typing import Sequence
 from app.modules.pricing.domain import (
     AvailablePricingResult,
@@ -397,6 +397,20 @@ class PricingEngine:
         )
 
     @staticmethod
+    def exact_gain_after_expenses(
+        cost: Decimal,
+        settlement: SettlementResult,
+    ) -> Decimal:
+        cost = PricingEngine._cost(cost)
+        with localcontext() as context:
+            context.prec = 60
+            return (
+                settlement.estimated_receipt
+                - cost
+                - settlement.conditional_expenses_total
+            )
+
+    @staticmethod
     def target_gain(
         cost: Decimal,
         goal_type: GoalType,
@@ -411,9 +425,7 @@ class PricingEngine:
                 target = cost * value / 100
         else:
             raise ValueError("Meta deve ser fixed ou markup_percent.")
-        with localcontext() as context:
-            context.prec = 60
-            return target.quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+        return target
 
     @staticmethod
     def minimum_announced_price(
@@ -467,10 +479,9 @@ class PricingEngine:
                     profile,
                     conditional_expenses,
                 )
-                if (
-                    promotion.settlement.gain_after_all_conditional_expenses
-                    >= target
-                ):
+                if PricingEngine.exact_gain_after_expenses(
+                    cost, promotion.settlement
+                ) >= target:
                     regular = PricingEngine.simulate(
                         cost,
                         announced,
@@ -540,7 +551,9 @@ class PricingEngine:
                     profile,
                     conditional_expenses,
                 )
-                if result.settlement.gain_after_all_conditional_expenses >= target:
+                if PricingEngine.exact_gain_after_expenses(
+                    cost, result.settlement
+                ) >= target:
                     return MaximumDiscountAvailable(
                         goal_type=goal_type,
                         target_gain=target,

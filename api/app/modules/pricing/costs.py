@@ -65,10 +65,12 @@ def product_cost(db, auth, product_id):
         ProductProductionStage.product_id == product_id).options(
             selectinload(ProductProductionStage.stage)).order_by(
                 ProductProductionStage.created_at, ProductProductionStage.id)))
-    production_rows = [{"production_stage_id": str(link.stage.id), "name": link.stage.name,
-                        "description": link.stage.description, "quantity": str(link.quantity),
-                        "cost_per_unit": str(link.stage.cost_per_unit),
-                        "cost": str(link.stage.cost_per_unit * link.quantity)} for link in production_links]
+    with localcontext() as context:
+        context.prec = 50
+        production_rows = [{"production_stage_id": str(link.stage.id), "name": link.stage.name,
+                            "description": link.stage.description, "quantity": str(link.quantity),
+                            "cost_per_unit": str(link.stage.cost_per_unit),
+                            "cost": str(link.stage.cost_per_unit * link.quantity)} for link in production_links]
     result = {"status": "unavailable", "reason": "Produto sem composição.", "base_cost": None, "components": []}
     try:
         rows = [material_cost(db, auth, c.material_id, c.quantity, c.unit_code) for c in components]

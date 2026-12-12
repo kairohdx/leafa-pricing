@@ -258,7 +258,9 @@ def simulate_batch(db, auth, request: CatalogSimulationRequest):
                     base_result = serialize_simulation_result(simulation)
                     base_result["price_source"] = price_source
                     base_result["meets_target"] = (
-                        simulation.settlement.gain_after_all_conditional_expenses
+                        PricingEngine.exact_gain_after_expenses(
+                            base_cost, simulation.settlement
+                        )
                         >= target_amount
                         if target_amount is not None
                         else None

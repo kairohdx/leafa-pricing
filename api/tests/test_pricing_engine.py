@@ -60,7 +60,7 @@ def test_invalid_parameters(strategy, params):
 @pytest.mark.parametrize("cost,policy,expected", [
     ("47.32", "none", "47.32"), ("47.321", "none", "47.33"),
     ("47.32", "integer", "48.00"), ("48", "integer", "48.00"),
-    ("47.32", "ending_90", "47.90"), ("47.95", "ending_90", "48.90"),
+    ("47.32", "ending_90", "47.90"), ("47.95", "ending_90", "47.95"),
     ("47.90", "ending_90", "47.90"), ("47.32", "ending_99", "47.99"),
     ("47.991", "ending_99", "48.99"), ("47.99", "ending_99", "47.99"),
 ])
