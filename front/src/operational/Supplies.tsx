@@ -87,7 +87,7 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
         error={form.fields.purchase_unit_code} />
       <p className="op-purchase-summary" role="status" aria-live="polite">
         {validCost != null && validQuantity != null && draft.purchase_unit_code
-          ? <>Você paga <strong className="op-money-value"><MoneyValue>{money(validCost)}</MoneyValue></strong> por {decimal(validQuantity)} {draft.purchase_unit_code}.</>
+          ? <span>Você paga <strong className="op-money-value"><MoneyValue>{money(validCost)}</MoneyValue></strong> por {decimal(validQuantity)} {draft.purchase_unit_code}.</span>
           : <span className="op-muted">Informe valor, quantidade e unidade para visualizar a relação.</span>}
       </p>
       <div className="op-notice" aria-busy={Boolean(quote.loading || quote.stale || stale)}><strong>Custo por unidade</strong>
@@ -281,7 +281,9 @@ function DependencyNotice({ snapshot, subject }: { snapshot: ImpactSnapshot; sub
   return <section className="op-dependency-notice" aria-live="polite">
     <p>{subject}. {snapshot.total} {snapshot.total === 1 ? 'produto ativo está vinculado' : 'produtos ativos estão vinculados'}.</p>
     <ul>{snapshot.items.slice(0, 3).map(item => <li key={item.id}>{item.name}</li>)}</ul>
-    {snapshot.total > 3 && snapshot.entity_type && snapshot.entity_id && <Link to={`/operacao/dependencias/${snapshot.entity_type}/${snapshot.entity_id}`}>Consultar todos os produtos relacionados</Link>}
+    {snapshot.total > 3 && snapshot.entity_type && snapshot.entity_id && <Link className="op-related-link" to={`/operacao/dependencias/${snapshot.entity_type}/${snapshot.entity_id}`}>
+      Consultar todos os produtos relacionados
+    </Link>}
     <p className="op-muted">Edite ou arquive os produtos relacionados antes de arquivar este cadastro.</p>
   </section>
 }

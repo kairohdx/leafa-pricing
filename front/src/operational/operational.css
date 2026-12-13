@@ -194,7 +194,12 @@ html:has(.op[data-theme="dark"]) { color-scheme: dark; }
 .op-dependency-list { display: grid; gap: .5rem; list-style: none; margin: 0; padding: 0; }
 .op-dependency-list li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-width: 0; padding: .65rem .75rem; border: 1px solid var(--op-border); border-radius: 6px; }
 .op-dependency-list li > div { min-width: 0; overflow-wrap: anywhere; }
+.op .op-related-product-name { display: inline-flex; align-items: center; gap: .35rem; color: var(--op-muted-readable); text-decoration: none; }
+.op .op-related-product-name svg { color: var(--op-muted); }
+.op .op-related-product-name:hover, .op .op-related-product-name:hover svg { color: var(--op-accent); }
 .op-dependency-list small { display: block; margin-top: .2rem; color: var(--op-muted-readable); }
+.op .op-related-link { display: inline-flex; align-items: center; gap: .35rem; color: var(--op-accent); font-weight: 650; text-decoration: none; }
+.op .op-related-link:hover { text-decoration: underline; }
 .op-impact-confirm > .op-actions { position: sticky; bottom: 0; background: var(--op-surface); padding-top: .9rem; }
 .op-drawer { width: 420px; height: 100dvh; max-height: 100dvh; border-radius: 9px 0 0 9px; margin: 0 0 0 auto; }
 .op-drawer:has(.op-impact-confirm) { position: fixed; left: 50vw; top: 50vh; transform: translate(-50%, -50%); width: min(460px, calc(100vw - 1.2rem)); height: min(27rem, calc(100dvh - 2rem)); max-height: calc(100dvh - 2rem); margin: 0; border-radius: 10px; display: flex; flex-direction: column; }
