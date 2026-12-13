@@ -259,6 +259,7 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
   const [picker, setPicker] = useState<'material' | 'stage' | 'rule'>()
   const [validation, setValidation] = useState<Record<string, string>>({})
   const [skuChecking, setSkuChecking] = useState(false)
+  const [skuValid, setSkuValid] = useState(true)
   const skuDraft = useRef(initial.sku)
   const skuEdited = useRef(false)
   const skuCheckRequest = useRef(0)
@@ -295,8 +296,10 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
     requestAnimationFrame(() => document.querySelector<HTMLElement>('.op-product-form [aria-invalid="true"]')?.focus())
   }
   function invalidateFrom(index: number) {
-    setValidatedSteps(previous => previous.filter(validated => validated < index))
-    setFurthest(previous => Math.min(previous, index))
+    if (!editing) {
+      setValidatedSteps(previous => previous.filter(validated => validated < index))
+      setFurthest(previous => Math.min(previous, index))
+    }
     setValidation({})
     if (editingPreview) setManualPreview(previous => previous ?? previewBody)
     setEditingPreview(false)
@@ -324,6 +327,7 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
     const request = ++skuCheckRequest.current
     if (!sku) {
       setSkuChecking(false)
+      setSkuValid(true)
       setValidation(previous => { const next = { ...previous }; delete next.sku; return next })
       return true
     }
@@ -333,10 +337,12 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
       const result = await api<{ available: boolean }>('/operational/products/sku-availability?' + query)
       if (request !== skuCheckRequest.current || sku !== skuDraft.current.trim()) return false
       if (!result.available && !source?.archived_at) {
+        setSkuValid(false)
         setValidation(previous => ({ ...previous, sku: 'Este SKU já está em uso por outro produto ativo.' }))
         if (focusInvalid) requestAnimationFrame(() => document.querySelector<HTMLElement>('.op-product-form [aria-invalid="true"]')?.focus())
         return false
       }
+      setSkuValid(true)
       setValidation(previous => { const next = { ...previous }; delete next.sku; return next })
       setMessage(!result.available && source?.archived_at
         ? 'Este SKU está em uso por outro produto ativo. O produto arquivado pode ser salvo, mas não poderá ser restaurado até o conflito ser resolvido.'
@@ -344,6 +350,7 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
       return true
     } catch {
       if (request !== skuCheckRequest.current || sku !== skuDraft.current.trim()) return false
+      setSkuValid(false)
       setValidation(previous => ({ ...previous, sku: 'Não foi possível verificar este SKU. Tente novamente.' }))
       return false
     } finally { if (request === skuCheckRequest.current) setSkuChecking(false) }
@@ -353,6 +360,11 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
     void validateSku(debouncedSku, false)
   }, [debouncedSku])
   async function advance() {
+    if (editing) {
+      if (step === 0 && !await validateSku()) return
+      changeStep(step + 1)
+      return
+    }
     const issues = issuesFor(step)
     setValidation(issues)
     if (Object.keys(issues).length) { focusInvalidField(); return }
@@ -363,6 +375,10 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
     changeStep(next)
   }
   async function goToCompleted(next: number) {
+    if (editing) {
+      changeStep(next)
+      return
+    }
     if (next > step) {
       for (const current of [0, 1, 2, 3, 4].slice(step, next)) {
         const issues = issuesFor(current)
@@ -374,12 +390,14 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
     }
     changeStep(next)
   }
-  async function save(event: FormEvent) {
-    event.preventDefault()
-    if (step < 4) { await advance(); return }
+  async function saveProduct() {
     for (const current of [0, 1, 2, 3]) {
       const issues = issuesFor(current)
       if (Object.keys(issues).length) { setValidation(issues); changeStep(current); focusInvalidField(); return }
+    }
+    if (draft.sku.trim() && !skuValid && !source?.archived_at) {
+      changeStep(0)
+      return
     }
     await form.run(async () => {
       try {
@@ -389,12 +407,18 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
         navigate(returnTo, { state: { message: editing ? 'Alterações salvas.' : 'Produto cadastrado com sucesso.' } })
       } catch (cause) {
         if (cause instanceof ApiError && cause.code === 'sku_in_use') {
+          setSkuValid(false)
           setValidation(previous => ({ ...previous, sku: 'Este SKU já está em uso por outro produto ativo.' }))
           changeStep(0)
         }
         throw cause
       }
     })
+  }
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    if (step < 4) { await advance(); return }
+    await saveProduct()
   }
   function addMaterial(item: OperationalMaterial, created = false) {
     setDraft(previous => ({ ...previous, materials: [...previous.materials, { item, quantity: '1', unit_code: item.purchase_unit_code }] }))
@@ -419,6 +443,8 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
   const selectedStrategy = draft.rule ? strategyDescription(draft.rule) : undefined
   const previewLoss = Boolean(step >= 3 && preview?.estimated_gain?.startsWith('-'))
   const dirty = JSON.stringify(initial) !== JSON.stringify(draft) || discount !== simulation.referenceDiscount
+  const hasSaveIssues = [0, 1, 2, 3].some(current => Object.keys(issuesFor(current)).length > 0)
+  const canSave = Boolean(!hasSaveIssues && (!draft.sku.trim() || skuValid) && !skuChecking && !form.busy)
 
   return <>
     <GuardChanges dirty={!form.busy && dirty} />
@@ -428,7 +454,7 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
     <ol className="op-stepper" aria-label="Etapas do cadastro">{steps.map((name, index) => <li key={name}>
       <Button className={'op-step-button op-step-' + (index === step ? 'current' : validatedSteps.includes(index) ? 'complete' : 'pending')}
         aria-label={'Etapa ' + (index + 1) + ': ' + name + (index === step ? ', atual' : validatedSteps.includes(index) ? ', concluída' : ', pendente')}
-        aria-current={index === step ? 'step' : undefined} disabled={index > furthest || index === step || form.busy}
+        aria-current={index === step ? 'step' : undefined} disabled={(!editing && index > furthest) || index === step || form.busy}
         onClick={() => goToCompleted(index)}><span className="op-step-segment" aria-hidden="true" />
         <span className="op-step-label">{index + 1}. {name}</span>
       </Button>
@@ -447,7 +473,8 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
               skuEdited.current = true
               skuDraft.current = sku
               skuCheckRequest.current += 1
-              setSkuChecking(false)
+              setSkuChecking(Boolean(sku.trim()))
+              setSkuValid(!sku.trim())
               invalidateFrom(0)
               setDraft(previous => ({ ...previous, sku }))
               setMessage('')
@@ -550,11 +577,9 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
           {picker === 'stage' && <Picker<OperationalStage> path="/operational/production-stages" label="Etapas de produção disponíveis"
             selected={draft.stages.map(row => row.item.id)} onPick={row => addStage(row)} describe={row => <MoneyValue>{money(row.cost_per_unit)}</MoneyValue>} />}
         </div>
-        <div className="op-actions op-actions-end">
-          <Button form="product-editor-form" type="submit" tone="primary" disabled={form.busy || skuChecking}>
-            {form.busy ? 'Salvando...' : step < 4 ? 'Continuar' : editing ? 'Salvar alterações' : 'Salvar produto'}
-          </Button>
-        </div>
+        {step < 4 && <div className="op-actions op-actions-end">
+          <Button form="product-editor-form" type="submit" tone="primary" disabled={form.busy || (step === 0 && skuChecking)}>Continuar</Button>
+        </div>}
         {picker === 'rule' && <Picker<Rule> path="/pricing-rules" label="Escolher regra de preço"
           onPick={chooseRule} onCancel={() => setPicker(undefined)}
           describe={row => row.is_default ? 'Regra padrão' : strategyName(row.strategy_key)} />}
@@ -581,6 +606,8 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
         {economy && step > 0 && previewBody && <Button onClick={() => setManualPreview(previewBody)}>Calcular</Button>}
         {step >= 3 && preview?.reason && <p className="op-notice" role="status">{preview.reason === 'Perfil de taxas do TikTok Shop não configurado.'
           ? 'Configure as taxas da sua loja para calcular o preço deste produto.' : preview.reason}</p>}
+        <Button className="op-wizard-save" tone="primary" type="button" disabled={!canSave}
+          onClick={() => void saveProduct()}>{form.busy ? 'Salvando...' : editing ? 'Salvar alterações' : 'Salvar produto'}</Button>
       </aside>
     </div>
     {drawer === 'material' && units.data && <MaterialDrawer units={units.data} adding onSaved={row => addMaterial(row, true)} onClose={() => setDrawer(undefined)} />}

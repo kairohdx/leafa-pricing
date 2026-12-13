@@ -253,6 +253,7 @@ html:has(.op[data-theme="dark"]) { color-scheme: dark; }
 .op-cost-line strong, .op-money-value { color: var(--op-text); white-space: nowrap; }
 .op-wizard { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 270px); align-items: start; gap: 1rem; }
 .op-wizard-summary { position: sticky; top: 1rem; }
+.op .op-wizard-save { width: 100%; min-height: 46px; margin-block-start: .85rem; justify-content: center; }
 .op-cost-summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; }
 .op-cost-summary h2 { white-space: nowrap; }
 .op-cost-summary .op-total { justify-self: end; }
