@@ -44,6 +44,7 @@ class MarketplaceFeeProfileCreate(Schema):
 
 
 class MarketplaceFeeProfileUpdate(Patch):
+    expected_impact_revision: Annotated[str, Field(min_length=64, max_length=64)] | None = None
     mandatory_percent: Percent | None = None
     mandatory_fixed_fee: Money | None = None
     mandatory_percent_cap: Money | None = Field(default=None, json_schema_extra={"nullable": True})

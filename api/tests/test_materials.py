@@ -41,11 +41,11 @@ def test_material_crud_pagination_archive_and_audit(catalog):
     assert client.post(f"/materials/{record_id}/archive", headers=admin).status_code == 200
     assert client.get("/materials", headers=admin).json()["total"] == 0
     assert client.get("/materials?archived=true", headers=admin).json()["total"] == 1
-    assert client.patch(f"/materials/{record_id}", headers=admin, json={"name": "No"}).status_code == 409
+    assert client.patch(f"/materials/{record_id}", headers=admin, json={"name": "No"}).status_code == 200
     assert client.post(f"/materials/{record_id}/restore", headers=admin).status_code == 200
     with Session(client.app.state.engine) as db:
         events = list(db.scalars(select(AuditEvent).where(AuditEvent.entity_type == "material", AuditEvent.entity_id == UUID(record_id)).order_by(AuditEvent.occurred_at)))
-        assert len(events) == 5
+        assert len(events) == 6
         assert events[1].changes["purchase_cost"] == {"before": "70.00", "after": "80.10"}
     assert client.delete(f"/materials/{record_id}", headers=admin).status_code == 405
 
@@ -92,3 +92,28 @@ def test_validation_permissions_and_idempotency(catalog):
     assert client.get(f"/materials/{record_id}", headers=operator).status_code == 200
     assert material(client, operator).status_code == 403
     assert client.patch(f"/materials/{record_id}", headers=operator, json={"name": "No"}).status_code == 403
+
+
+def test_cost_confirmation_revision_rejects_changed_dependency_set(catalog):
+    client, admin, _ = catalog
+    record_id = material(client, admin).json()["id"]
+    product = client.post("/operational/products", headers=admin, json={
+        "name": "Blusa", "materials": [{"material_id": record_id, "quantity": "1", "unit_code": "kg"}],
+        "production_stages": [],
+    })
+    assert product.status_code == 201, product.text
+    product = product.json()
+    impact = client.get(f"/dependencies/impact/material/{record_id}", headers=admin).json()
+    assert impact["total"] == 1
+    assert impact["items"][0]["name"] == "Blusa"
+
+    changed = client.put(f"/operational/products/{product['id']}", headers=admin, json={
+        "name": "Blusa revisada", "materials": [{"material_id": record_id, "quantity": "1", "unit_code": "kg"}],
+        "production_stages": [],
+    })
+    assert changed.status_code == 200, changed.text
+    stale = client.patch(f"/materials/{record_id}", headers=admin, json={
+        "purchase_cost": "80.00", "expected_impact_revision": impact["revision"],
+    })
+    assert stale.status_code == 409
+    assert "mudaram desde a conferência" in stale.json()["message"]

@@ -2,6 +2,8 @@ from decimal import Decimal
 
 from fastapi import HTTPException
 from fastapi.exceptions import RequestValidationError
+from app.core.data_dependencies import impact_snapshot
+from app.core.tenant_write import lock_company
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -87,8 +89,15 @@ def create_profile(db, auth, data, request_id):
 
 
 def update_profile(db, auth, profile_id, data, request_id):
+    lock_company(db, auth.company_id)
     record = profile(db, auth, profile_id, load_bands=True, for_update=True)
-    values = data.model_dump(exclude_unset=True)
+    values = data.model_dump(exclude_unset=True, exclude={"expected_impact_revision"})
+    if values:
+        total, _, revision = impact_snapshot(db, auth.company_id, "fees")
+        if total and data.expected_impact_revision is None:
+            raise HTTPException(409, "Confira os produtos ativos afetados antes de salvar as taxas.")
+        if data.expected_impact_revision is not None and revision != data.expected_impact_revision:
+            raise HTTPException(409, "Os produtos ativos mudaram desde a conferência. Confira o impacto atualizado antes de salvar.")
     next_percent = values.get("mandatory_percent", record.mandatory_percent)
     bands = validate_bands(data.bands if data.bands is not None else record.bands, next_percent,
                            replacing=data.bands is not None)

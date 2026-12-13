@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.dependencies import tenant_statement
+from app.core.tenant_write import lock_company
 from app.db.types import utc_now
 from app.modules.materials import service as materials_service
 from app.modules.materials.models import Material
@@ -77,6 +78,10 @@ def _load_dependencies(db, auth, data, current=None):
         field = ("production_stages", index, "production_stage_id")
         if link.production_stage_id not in stages:
             _field_error("not_found", *field)
+        stage = stages[link.production_stage_id]
+        old = {row.production_stage_id: row for row in current.production_stages}.get(link.production_stage_id) if current else None
+        if stage.archived_at is not None and (old is None or old.quantity != link.quantity):
+            _field_error("archived", *field)
         if link.production_stage_id in used_stages:
             _field_error("duplicate", *field)
         used_stages.add(link.production_stage_id)
@@ -130,10 +135,27 @@ def _snapshot(product):
     }
 
 
-def write_product(db, auth, data, request_id, product_id=None):
+def sku_available(db, auth, sku, exclude_product_id=None):
+    if not sku:
+        return True
+    query = select(Product.id).where(Product.company_id == auth.company_id,
+        Product.archived_at.is_(None), Product.sku == sku)
+    if exclude_product_id is not None:
+        query = query.where(Product.id != exclude_product_id)
+    return db.scalar(query.limit(1)) is None
+
+
+def _sku_conflict():
+    raise HTTPException(409, {"code": "sku_in_use", "message": "Este SKU já está em uso por outro produto ativo.",
+        "field_errors": [{"field": "sku", "code": "sku_in_use"}],
+        "details": {"type": "sku_in_use", "field": "sku"}})
+
+
+def _write_product(db, auth, data, request_id, product_id=None):
+    lock_company(db, auth.company_id)
     record = _product_for_write(db, auth, product_id) if product_id is not None else None
-    if record is not None:
-        materials_service.editable(record)
+    if not sku_available(db, auth, data.sku, product_id):
+        _sku_conflict()
     _load_dependencies(db, auth, data, record)
     fields = data.model_dump(exclude={"materials", "production_stages"})
     before = _snapshot(record) if record is not None else None
@@ -158,6 +180,18 @@ def write_product(db, auth, data, request_id, product_id=None):
     return products_service.detail(db, auth, record.id)
 
 
+def write_product(db, auth, data, request_id, product_id=None):
+    try:
+        return _write_product(db, auth, data, request_id, product_id)
+    except IntegrityError:
+        db.rollback()
+        if data.sku and not sku_available(db, auth, data.sku, product_id):
+            _sku_conflict()
+        raise HTTPException(409, {"code": "integrity_conflict",
+            "message": "O produto não pôde ser salvo porque os dados entraram em conflito.",
+            "details": {"type": "integrity_conflict"}}) from None
+
+
 def _referenced_products(db, auth, ids):
     if not ids:
         return set()
@@ -166,6 +200,7 @@ def _referenced_products(db, auth, ids):
 
 
 def delete_product(db, auth, product_id, request_id):
+    lock_company(db, auth.company_id)
     record = _product_for_write(db, auth, product_id)
     conflict = "Este produto está vinculado a vendas e não pode ser excluído."
     if _referenced_products(db, auth, [product_id]):
@@ -287,8 +322,9 @@ def product_detail(db, auth, product_id):
 def _product_counts(db, auth, model, column, ids):
     if not ids:
         return {}
-    query = select(column, func.count()).where(
-        model.company_id == auth.company_id, column.in_(ids)).group_by(column)
+    query = select(column, func.count()).join(Product, Product.id == model.product_id).where(
+        model.company_id == auth.company_id, Product.company_id == auth.company_id,
+        Product.archived_at.is_(None), column.in_(ids)).group_by(column)
     return dict(db.execute(query).tuples().all())
 
 
@@ -319,8 +355,8 @@ def list_materials(db, auth, params, search, archived):
     }
 
 
-def list_stages(db, auth, params, search):
-    page = production_service.list_stages(db, auth, params, search)
+def list_stages(db, auth, params, search, archived=False):
+    page = production_service.list_stages(db, auth, params, search, archived)
     counts = _product_counts(db, auth, ProductProductionStage, ProductProductionStage.production_stage_id,
                              [row.id for row in page.items])
     return {

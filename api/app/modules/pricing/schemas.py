@@ -20,6 +20,7 @@ class PricingRuleCreate(Schema):
 
 class PricingRuleUpdate(Patch):
     expected_version: Annotated[int, Field(strict=True, gt=0)]
+    expected_impact_revision: Annotated[str, Field(min_length=64, max_length=64)] | None = None
     name: Name | None = None
     description: str | None = Field(default=None, json_schema_extra={"nullable": True})
     strategy_key: Annotated[str, Field(min_length=1, max_length=60)] | None = None

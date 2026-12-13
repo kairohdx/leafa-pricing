@@ -19,6 +19,7 @@ import { NewRulePage, RuleDetailPage, RulesPage } from './pages/trading/Rules'
 import { NewSalePage, SaleDetailPage, SalesPage } from './pages/trading/Sales'
 import { AnalyticsPage } from './pages/reporting/Analytics'
 import { AuditPage, AuditDetailPage } from './pages/reporting/Audit'
+import { DependenciesPage } from './pages/Dependencies'
 
 const OperationalRoutes = lazy(() => import('./operational/OperationalRoutes'))
 
@@ -50,6 +51,7 @@ export function App() {
         <OperationalRoutes />
       </Suspense>} />
       <Route element={<AppShell />}>
+      <Route path="dependencias/:kind/:id" element={<DependenciesPage />} />
       <Route index element={<Overview />} />
       <Route path="indicadores" element={<AnalyticsPage />} />
       <Route path="empresa" element={<CompanyPage />} />

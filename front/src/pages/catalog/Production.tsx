@@ -54,7 +54,7 @@ export function ProductionCostsPanel({ product, costs, onChange }: {
   const [message, setMessage] = useState('')
   const [search, setSearch] = useState('')
   const [stageFilter, setStageFilter] = useState({ search: '', page: 1 })
-  const writable = identity!.user.role === 'admin' && !product.archived_at
+  const writable = identity!.user.role === 'admin'
   const stageQuery = new URLSearchParams({ search: stageFilter.search, page: String(stageFilter.page), page_size: '10' })
   const available = useResource<Page<ProductionStage>>(`/production-stages?${stageQuery}`)
   const linkedIds = costs.map((item) => item.production_stage_id)
@@ -78,7 +78,6 @@ export function ProductionCostsPanel({ product, costs, onChange }: {
     <div className="section-heading"><div><h2>Etapas de produção</h2><p className="muted">Cadastre uma etapa no catálogo e reutilize-a em vários produtos.</p></div>
       {writable && !adding && !editing && <button className="button secondary" onClick={() => { setAdding(true); setMessage('') }}><Plus size={17} />Cadastrar etapa</button>}
     </div>
-    {product.archived_at && <p className="info-note">Restaure o produto para alterar suas etapas de produção.</p>}
     {message && <p className="feedback success-message" role="status">{message}</p>}
     {adding && writable && <section className="detail-card composition-add"><StageForm onCancel={() => setAdding(false)} onSaved={updateStage} /></section>}
     <div className="record-list">{costs.map((link) => <article className="record-card" key={link.id}>

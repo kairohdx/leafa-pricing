@@ -4,11 +4,12 @@ import { useState } from 'react'
 import { createMemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from '../auth/AuthProvider'
+import { MoneyValue } from '../components/MoneyValue'
 import { OperationalHome, OperationalLayout, ThemeSelect } from './OperationalLayout'
 import { ProductEditor, ProductList } from './Products'
 import { Settings } from './Settings'
 import { Supplies } from './Supplies'
-import { Button, CopyPrice, CurrencyInput, IntegerInput, PercentageInput, QuantityInput, SearchInput, useQuery } from './ui'
+import { Button, CopyPrice, CurrencyInput, IntegerInput, PercentageInput, QuantityInput, SearchInput, money, useQuery } from './ui'
 import { canonicalDecimal, numericPaste } from './numbers'
 import { defaultSimulation, discountSteps, normalizeSimulation, usePreferences } from './preferences'
 
@@ -42,6 +43,7 @@ async function baseline(target: RequestInfo | URL, init?: RequestInit) {
   if (path === '/operational/production-stages') return json(page([stage]))
   if (path === '/operational/materials/preview') return json({ unit_cost: '70.00' })
   if (path === '/operational/products/preview') return json(preview)
+  if (path === '/operational/products/sku-availability') return json({ available: true })
   if (path === '/operational/products/p1') return json(product)
   if (path === '/materials' && init?.method === 'POST') return json(material, 201)
   if (path === '/production-stages' && init?.method === 'POST') return json(stage, 201)
@@ -88,6 +90,11 @@ beforeEach(() => {
 })
 
 describe('inputs operacionais', () => {
+  it('mantém símbolo, sinal e quantia monetária na mesma unidade de texto', () => {
+    expect(money('12.00')).toBe('R$\u00a012,00')
+    expect(money('-12.00')).toBe('-R$\u00a012,00')
+  })
+
   it('não reserva o espaço de erro dos campos nas barras de busca', () => {
     render(<SearchInput label="Buscar produtos" value="" onChange={vi.fn()} />)
     expect(screen.getByLabelText('Buscar produtos').closest('.op-field')?.querySelector('.op-field-error')).toBeNull()
@@ -250,6 +257,11 @@ describe('inputs operacionais', () => {
   })
 })
 
+it('mantém símbolo, sinal e quantia monetária na mesma unidade visual', () => {
+  const { container } = render(<MoneyValue>-R$ 12,00</MoneyValue>)
+  expect(container.firstElementChild).toHaveStyle({ whiteSpace: 'nowrap' })
+})
+
 it('mantém preferências por usuário e respeita a ordem do menu', async () => {
   const person = userEvent.setup()
   const app = mount('/operacao/configuracoes')
@@ -354,7 +366,42 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
     materials: [{ material_id: 'm1', quantity: '125', unit_code: 'g' }], production_stages: [] })
 })
 
-it('marca a lista de produtos anterior como desatualizada durante a troca de filtro', async () => {
+it('valida SKU antes de avançar e mantém o erro junto ao campo', async () => {
+  const person = userEvent.setup()
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).includes('/operational/products/sku-availability?')) return json({ available: false })
+    return baseline(target, init)
+  })
+  mount('/operacao/produtos/novo')
+  await person.type(await screen.findByLabelText('Nome do produto'), 'Produto novo')
+  await person.type(screen.getByLabelText('Código ou SKU (opcional)'), 'SKU-OCUPADO')
+  await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  expect(await screen.findByText('Este SKU já está em uso por outro produto ativo.')).toBeVisible()
+  expect(screen.getByLabelText('Nome do produto')).toBeVisible()
+  await waitFor(() => expect(screen.getByLabelText('Código ou SKU (opcional)')).toHaveFocus())
+  expect(screen.queryByText('O que você utiliza neste produto?')).not.toBeInTheDocument()
+})
+
+it('identifica dependências arquivadas antes de oferecer restauração', async () => {
+  const person = userEvent.setup()
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).includes('/operational/products?archived=true')) return json(page([{ ...product, archived_at: '2026-01-01T00:00:00Z', total_cost: '8.75', reference_price: '10.94' }]))
+    if (String(target).includes('/dependencies/archived_product/p1')) return json({ total: 1, items: [
+      { id: 'm1', name: 'Resina arquivada', type_name: 'Material', state: 'Arquivado' },
+    ] })
+    return baseline(target, init)
+  })
+  mount('/operacao/produtos?archived=true')
+  await person.click(await screen.findByRole('button', { name: 'Mais ações para Peça artesanal' }))
+  await person.click(screen.getByRole('button', { name: 'Restaurar produto', hidden: true }))
+  const dialog = await screen.findByRole('dialog', { name: 'Restaurar produto' })
+  expect(within(dialog).getByText('Resina arquivada')).toBeVisible()
+  expect(within(dialog).getByText('Material · Arquivado')).toBeVisible()
+  expect(within(dialog).getByRole('link', { name: 'Editar produto' })).toBeVisible()
+  expect(within(dialog).queryByRole('button', { name: 'Restaurar' })).not.toBeInTheDocument()
+})
+
+it('mantém a lista anterior visível durante a troca para produtos arquivados', async () => {
   const person = userEvent.setup()
   let finish!: (response: Response) => void
   fetchMock.mockImplementation(async (target, init) => {
@@ -366,13 +413,13 @@ it('marca a lista de produtos anterior como desatualizada durante a troca de fil
   mount('/operacao/produtos')
   expect(await screen.findByText('Você ainda não cadastrou nenhum produto.')).toBeInTheDocument()
 
-  await person.click(screen.getByRole('checkbox', { name: 'Mostrar desativados' }))
+  await person.click(screen.getByRole('button', { name: 'Arquivados' }))
   expect(screen.getByRole('status')).toHaveTextContent('A lista anterior permanece visível enquanto os produtos são atualizados.')
   expect(screen.getByText('Atualizando a lista de produtos...')).toBeInTheDocument()
-  expect(screen.queryByText('Nenhum produto desativado.')).not.toBeInTheDocument()
+  expect(screen.queryByText('Nenhum produto arquivado.')).not.toBeInTheDocument()
 
   await act(async () => finish(json(page([]))))
-  expect(screen.getByText('Nenhum produto desativado.')).toBeInTheDocument()
+  expect(screen.getByText('Nenhum produto arquivado.')).toBeInTheDocument()
 })
 
 it('abre a edição com etapas acessíveis e carrega a prévia de custos do backend', async () => {
@@ -546,8 +593,8 @@ it('usa ações compactas com rótulos curtos na tabela de produtos', async () =
   if (!menu) throw new Error('Menu de ações do produto não foi renderizado.')
   expect(menu).toHaveAttribute('popover', 'auto')
   expect(within(menu).getByRole('link', { name: 'Duplicar produto', hidden: true })).toBeInTheDocument()
-  expect(within(menu).getByRole('button', { name: 'Desativar produto', hidden: true })).toBeInTheDocument()
-  expect(within(menu).getByRole('button', { name: 'Excluir produto', hidden: true })).toBeInTheDocument()
+  expect(within(menu).getByRole('button', { name: 'Arquivar produto', hidden: true })).toBeInTheDocument()
+  expect(within(menu).queryByRole('button', { name: 'Excluir produto', hidden: true })).not.toBeInTheDocument()
 })
 
 it('remove a descrição da tabela de etapas, mantendo-a no formulário de edição', async () => {
@@ -558,7 +605,7 @@ it('remove a descrição da tabela de etapas, mantendo-a no formulário de ediç
   })
   const person = userEvent.setup()
   mount('/operacao/insumos')
-  await person.click(await screen.findByRole('button', { name: 'Produção' }))
+  await person.click(await screen.findByRole('tab', { name: 'Produção' }))
 
   expect(await screen.findByRole('columnheader', { name: 'Custo por unidade' })).toBeInTheDocument()
   expect(screen.queryByRole('columnheader', { name: 'Descrição' })).not.toBeInTheDocument()
@@ -570,6 +617,7 @@ it('remove a descrição da tabela de etapas, mantendo-a no formulário de ediç
 it('exige confirmação antes de alterar o custo compartilhado', async () => {
   const person = userEvent.setup()
   fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).includes('/dependencies/impact/material/m1')) return json({ entity_type: 'material', entity_id: 'm1', total: 2, items: [{ id: 'p1', name: 'Produto 1' }, { id: 'p2', name: 'Produto 2' }], revision: 'b'.repeat(64) })
     if (String(target).endsWith('/materials/m1') && init?.method === 'PATCH') return json({ ...material, purchase_cost: '80.00' })
     return baseline(target, init)
   })
@@ -580,13 +628,18 @@ it('exige confirmação antes de alterar o custo compartilhado', async () => {
   await person.clear(price)
   await person.type(price, '80')
   await person.click(within(drawer).getByRole('button', { name: 'Salvar alterações' }))
-  const confirmation = await screen.findByRole('dialog', { name: 'Atualizar custo do material' })
-  expect(within(confirmation).getByText('Esta alteração afeta 2 produtos.')).toBeInTheDocument()
+  const confirmation = screen.getByRole('dialog', { name: 'Editar material' })
+  await within(confirmation).findByRole('heading', { name: 'Confira o impacto antes de salvar' })
+  expect(confirmation.querySelector('.op-impact-body p')?.textContent).toContain('2 produtos ativos')
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
-  await person.click(within(confirmation).getByRole('button', { name: 'Atualizar custo' }))
+  await person.click(within(confirmation).getByRole('button', { name: 'Voltar ao formulário' }))
+  expect(within(confirmation).getByLabelText('Valor pago')).toHaveValue('80,00')
+  await person.click(within(confirmation).getByRole('button', { name: 'Salvar alterações' }))
+  await within(confirmation).findByRole('heading', { name: 'Confira o impacto antes de salvar' })
+  await person.click(within(confirmation).getByRole('button', { name: 'Confirmar e salvar' }))
   expect(await screen.findByText('Alterações salvas.')).toBeInTheDocument()
   const update = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')
-  expect(JSON.parse(String(update?.[1]?.body)).purchase_cost).toBe('80')
+  expect(JSON.parse(String(update?.[1]?.body))).toMatchObject({ purchase_cost: '80', expected_impact_revision: 'b'.repeat(64) })
 })
 
 it('oculta cadastro para operador e protege entrada direta do editor', async () => {

@@ -237,8 +237,12 @@ def test_fixed_gain_preview_persistence_versioning_and_sales_snapshot(catalog):
     assert updated.status_code == 200, updated.text
     assert updated.json()["version"] == 2
     assert updated.json()["parameters"]["gain"] == "6.00"
-    assert client.patch(f"/materials/{material['id']}", headers=admin, json={"purchase_cost": "100.00"}).status_code == 200
+    material_impact = client.get(f"/dependencies/impact/material/{material['id']}", headers=admin).json()
+    assert client.patch(f"/materials/{material['id']}", headers=admin, json={"purchase_cost": "100.00",
+        "expected_impact_revision": material_impact["revision"]}).status_code == 200
+    fee_impact = client.get("/dependencies/impact/fees", headers=admin).json()
     changed_profile = client.patch(f"/marketplace-fee-profiles/{profile.json()['id']}", headers=admin, json={
+        "expected_impact_revision": fee_impact["revision"],
         "bands": [{"minimum_price": "0", "maximum_price": "50", "commission_percent": "20", "fixed_fee": "8"},
                   {"minimum_price": "50", "maximum_price": None, "commission_percent": "12", "fixed_fee": "10"}],
     })
@@ -255,7 +259,9 @@ def test_rule_change_uses_captured_costs_and_line_replacement_refreshes(catalog)
     created = sale(client, admin, [line], pricing_rule_id=rule["id"]).json()
     path = f"/sales/{created['id']}"
     second = client.post("/pricing-rules", headers=admin, json={"name": "Double", "strategy_key": "cost_multiplier", "parameters": {"multiplier": "2"}}).json()
-    client.patch(f"/materials/{mat['id']}", headers=admin, json={"purchase_cost": "100"})
+    impact = client.get(f"/dependencies/impact/material/{mat['id']}", headers=admin).json()
+    client.patch(f"/materials/{mat['id']}", headers=admin, json={"purchase_cost": "100",
+        "expected_impact_revision": impact["revision"]})
     changed = client.patch(path, headers=admin, json={"pricing_rule_id": second["id"]}).json()
     assert changed["cost_total"] == "35.00" and changed["suggested_total"] == "70.00"
     assert changed["lines"][0]["id"] == created["lines"][0]["id"]
@@ -272,6 +278,8 @@ def test_empty_and_zero_cost_products(catalog):
     empty = client.post("/products", headers=admin, json={"name": "Empty"}).json()
     assert client.get(f"/products/{empty['id']}/cost", headers=admin).json()["base_cost"] is None
     mat, _, product, rule = setup_product(client, admin)
-    client.patch(f"/materials/{mat['id']}", headers=admin, json={"purchase_cost": "0"})
+    impact = client.get(f"/dependencies/impact/material/{mat['id']}", headers=admin).json()
+    client.patch(f"/materials/{mat['id']}", headers=admin, json={"purchase_cost": "0",
+        "expected_impact_revision": impact["revision"]})
     result = sale(client, admin, [{"kind": "product", "product_id": product["id"], "quantity": "1"}], pricing_rule_id=rule["id"]).json()
     assert result["cost_total"] == "0.00" and result["suggested_total"] == "0.00"

@@ -169,6 +169,18 @@ def test_product_write_is_atomic_and_keep_link_identity(catalog):
         assert set(changes) == {"materials", "production_stages"}
 
 
+def test_sku_availability_is_tenant_scoped_active_only_and_excludes_current_product(catalog):
+    client, admin, other = catalog
+    data = composition(client, admin)
+    product = client.post("/operational/products", headers=admin, json=data).json()
+    path = "/operational/products/sku-availability?sku=PECA"
+    assert client.get(path, headers=admin).json() == {"available": False}
+    assert client.get(path + "&exclude_product_id=" + product["id"], headers=admin).json() == {"available": True}
+    assert client.get(path, headers=other).json() == {"available": True}
+    client.post(f"/products/{product['id']}/archive", headers=admin)
+    assert client.get(path, headers=admin).json() == {"available": True}
+
+
 def test_usage_counts_preview_and_removal_preserve_history(catalog):
     client, admin, other = catalog
     data = composition(client, admin)
@@ -185,10 +197,14 @@ def test_usage_counts_preview_and_removal_preserve_history(catalog):
     client.post(f"/products/{new['id']}/archive", headers=admin)
     resin = client.get("/operational/materials?search=Res", headers=admin).json()["items"][0]
     stage = client.get("/operational/production-stages", headers=admin).json()["items"][0]
-    assert resin["product_count"] == stage["product_count"] == 2
+    assert resin["product_count"] == stage["product_count"] == 1
     assert client.get("/operational/materials", headers=other).json()["items"] == []
-    client.patch(f"/materials/{resin['id']}", headers=admin, json={"purchase_cost": "80"})
-    client.patch(f"/production-stages/{stage['id']}", headers=admin, json={"cost_per_unit": "4"})
+    resin_impact = client.get(f"/dependencies/impact/material/{resin['id']}", headers=admin).json()
+    stage_impact = client.get(f"/dependencies/impact/production_stage/{stage['id']}", headers=admin).json()
+    client.patch(f"/materials/{resin['id']}", headers=admin, json={"purchase_cost": "80",
+        "expected_impact_revision": resin_impact["revision"]})
+    client.patch(f"/production-stages/{stage['id']}", headers=admin, json={"cost_per_unit": "4",
+        "expected_impact_revision": stage_impact["revision"]})
     changed = client.get("/operational/products", headers=admin).json()["items"][0]
     assert changed["total_cost"] == "18.00" and changed["reference_price"] == "23.00"
     assert client.get(f"/sales/{sale_record['id']}", headers=admin).json() == sale_record
@@ -203,11 +219,14 @@ def test_operator_read_and_preview_permissions_and_archived_dependencies(catalog
     data = composition(client, admin)
     product = client.post("/operational/products", headers=admin, json=data).json()
     material_id = data["materials"][0]["material_id"]
-    client.post(f"/materials/{material_id}/archive", headers=admin)
-    client.post(f"/pricing-rules/{data['pricing_rule_id']}/archive", headers=admin)
+    client.post(f"/products/{product['id']}/archive", headers=admin)
+    assert client.post(f"/materials/{material_id}/archive", headers=admin).status_code == 200
+    assert client.post(f"/pricing-rules/{data['pricing_rule_id']}/archive", headers=admin).status_code == 200
     target = f"/operational/products/{product['id']}"
     assert client.put(target, headers=admin, json=data | {"name": "Outro nome"}).status_code == 200
     assert client.post("/operational/products", headers=admin, json=data | {"sku": None}).status_code == 422
+    restored = client.post(f"/products/{product['id']}/restore", headers=admin)
+    assert restored.status_code == 409 and restored.json()["details"]["type"] == "archived_dependencies"
     assert client.post("/operational/products/preview", headers=admin,
                        json=data | {"product_id": product["id"]}).status_code == 200
     client.post("/users", headers=admin, json={"username": "operator", "name": "Operator",

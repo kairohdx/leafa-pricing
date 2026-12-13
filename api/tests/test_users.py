@@ -1,9 +1,16 @@
 import json
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import HTTPException
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import AuditEvent
+from app.modules.identity.schemas import UserUpdate
+from app.modules.identity.users_service import edit_user
 from tests.test_companies import client, login, payload
 
 
@@ -100,3 +107,16 @@ def test_roles_activation_and_session_ownership(client):
     assert client.get("/users/me", headers=promoted).status_code == 401
     assert client.patch(f"/users/{user_id}", headers=admin, json={"is_active": True}).status_code == 200
     assert client.get("/users/me", headers=promoted).status_code == 401
+
+
+def test_last_active_administrator_is_protected(client):
+    client.post("/companies", json=payload())
+    admin = login(client)
+    admin_id = client.get("/users/me", headers=admin).json()["id"]
+    with Session(client.app.state.engine) as db:
+        company_id = db.scalar(select(AuditEvent.company_id).where(AuditEvent.entity_type == "company"))
+        auth = SimpleNamespace(user=SimpleNamespace(id=uuid4(), company_id=company_id), company_id=company_id)
+        with pytest.raises(HTTPException) as error:
+            edit_user(db, auth, UUID(admin_id), UserUpdate(is_active=False), "test-request")
+        assert error.value.status_code == 409
+        assert error.value.detail["details"]["type"] == "last_active_admin"

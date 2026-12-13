@@ -1,7 +1,8 @@
 export type FieldError = { field: string; code: string }
+export type ApiErrorDetails = { type?: string; total?: number; entity_type?: string; entity_id?: string; entity_name?: string; items?: { id: string; name: string; href?: string; type?: string; type_name?: string; state?: string }[] }
 
 export class ApiError extends Error {
-  constructor(public status: number, public fields: FieldError[] = [], public requestId?: string, detail?: string) {
+  constructor(public status: number, public fields: FieldError[] = [], public requestId?: string, detail?: string, public details?: ApiErrorDetails, public code?: string) {
     const messages: Record<number, string> = {
       0: 'Não foi possível conectar. Verifique sua conexão e tente novamente.',
       401: 'Sua sessão expirou ou foi revogada. Entre novamente.',
@@ -31,8 +32,11 @@ export async function request<T>(path: string, options: RequestInit & { token?: 
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
+    const serverMessage = (response.status === 409 && body.details)
+      || (response.status === 422 && path.startsWith('/pricing-rules'))
+      ? body.message : undefined
     throw new ApiError(response.status, body.field_errors || [], body.request_id,
-      response.status === 422 && path.startsWith('/pricing-rules') && typeof body.message === 'string' ? body.message : undefined)
+      typeof serverMessage === 'string' ? serverMessage : undefined, body.details, body.code)
   }
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>

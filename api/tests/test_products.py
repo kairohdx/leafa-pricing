@@ -60,12 +60,10 @@ def test_references_units_and_archival(catalog):
     client.post(f"/products/{product_id}/archive", headers=admin)
     assert client.get("/products", headers=admin).json()["total"] == 1
     assert client.get("/products?archived=true", headers=admin).json()["total"] == 1
-    assert client.delete(f"{path}/{component_id}", headers=admin).status_code == 409
-    assert client.patch(f"/products/{product_id}", headers=admin, json={"name": "No"}).status_code == 409
-    client.post(f"/products/{product_id}/restore", headers=admin)
-    client.post(f"/materials/{own_material}/archive", headers=admin)
-    assert client.patch(f"{path}/{component_id}", headers=admin, json={"quantity": "2"}).status_code == 409
     assert client.delete(f"{path}/{component_id}", headers=admin).status_code == 204
+    assert client.patch(f"/products/{product_id}", headers=admin, json={"name": "No"}).status_code == 200
+    assert client.post(f"/products/{product_id}/restore", headers=admin).status_code == 200
+    client.post(f"/materials/{own_material}/archive", headers=admin)
     assert client.post(path, headers=admin, json=body).status_code == 409
 
 
@@ -87,6 +85,46 @@ def test_permissions_and_idempotency(catalog):
         assert len(events) == 3
 
 
+def test_product_sku_is_reusable_after_archive_but_restore_detects_conflict(catalog):
+    client, admin, other = catalog
+    original = product(client, admin, sku="REUSABLE").json()
+    assert client.post(f"/products/{original['id']}/archive", headers=admin).status_code == 200
+    replacement = product(client, admin, sku="REUSABLE")
+    assert replacement.status_code == 201
+    assert product(client, other, sku="REUSABLE").status_code == 201
+    restore = client.post(f"/products/{original['id']}/restore", headers=admin)
+    assert restore.status_code == 409
+    assert client.get("/products?search=REUSABLE", headers=admin).json()["total"] == 1
+
+
+def test_material_archive_reports_only_active_product_dependencies(catalog):
+    client, admin, _ = catalog
+    material_id = material(client, admin).json()["id"]
+    active = product(client, admin).json()
+    link = {"material_id": material_id, "quantity": "1", "unit_code": "kg"}
+    assert client.post(f"/products/{active['id']}/materials", headers=admin, json=link).status_code == 201
+    blocked = client.post(f"/materials/{material_id}/archive", headers=admin)
+    assert blocked.status_code == 409
+    assert blocked.json()["details"]["type"] == "active_product_dependencies"
+    assert blocked.json()["details"]["total"] == 1
+    assert blocked.json()["details"]["items"][0]["id"] == active["id"]
+    client.post(f"/products/{active['id']}/archive", headers=admin)
+    assert client.post(f"/materials/{material_id}/archive", headers=admin).status_code == 200
+
+
+def test_dependency_listing_is_tenant_scoped_and_paged(catalog):
+    client, admin, other = catalog
+    material_id = material(client, admin).json()["id"]
+    product_id = product(client, admin).json()["id"]
+    assert client.post(f"/products/{product_id}/materials", headers=admin, json={
+        "material_id": material_id, "quantity": "1", "unit_code": "kg"}).status_code == 201
+    path = f"/dependencies/material/{material_id}?page=1&page_size=1"
+    page = client.get(path, headers=admin)
+    assert page.status_code == 200 and page.json()["total"] == 1
+    assert page.json()["items"][0]["id"] == product_id
+    assert client.get(path, headers=other).status_code == 404
+
+
 def test_product_pricing_rule_can_be_shared_and_is_tenant_scoped(catalog):
     client, admin, other = catalog
     rule = client.post("/pricing-rules", headers=admin, json={"name": "Markup", "strategy_key": "markup_percent",
@@ -100,6 +138,7 @@ def test_product_pricing_rule_can_be_shared_and_is_tenant_scoped(catalog):
     assert product(client, admin, sku="RULE-3", pricing_rule_id=second["id"]).status_code == 404
     assert client.patch(f"/products/{first_product.json()['id']}", headers=admin,
                         json={"pricing_rule_id": None}).json()["pricing_rule_id"] is None
-    client.post(f"/pricing-rules/{rule['id']}/archive", headers=admin)
+    blocked = client.post(f"/pricing-rules/{rule['id']}/archive", headers=admin)
+    assert blocked.status_code == 409 and blocked.json()["details"]["type"] == "active_product_dependencies"
     assert client.patch(f"/products/{second_product.json()['id']}", headers=admin,
-                        json={"pricing_rule_id": rule["id"]}).status_code == 409
+                        json={"pricing_rule_id": rule["id"]}).status_code == 200

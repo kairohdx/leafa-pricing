@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.dependencies import AuthContext
 from app.core.security import hash_password
+from app.core.tenant_write import lock_company
 from app.db.types import utc_now
 from app.modules.audit.models import AuditEvent
 from app.modules.companies.models import Company
@@ -49,6 +50,7 @@ def update_company(db: Session, auth: AuthContext, data: CompanyUpdate, request_
 
 def set_company_active(db: Session, company_id: UUID, active: bool) -> None:
     """Host-admin operation; never expose through tenant-admin credentials."""
+    lock_company(db, company_id)
     company = db.scalar(select(Company).where(Company.id == company_id).with_for_update())
     if company is None:
         raise HTTPException(404, "Company not found.")

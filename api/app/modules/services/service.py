@@ -3,6 +3,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 
 from app.core.dependencies import get_tenant_record, tenant_statement
+from app.core.tenant_write import lock_company
 from app.db.pagination import paginate
 from app.db.types import utc_now
 from app.modules.audit.models import AuditEvent
@@ -36,9 +37,8 @@ def create_service(db, auth, data, request_id):
 
 
 def edit_service(db, auth, record_id, data, request_id):
+    lock_company(db, auth.company_id)
     record = get_tenant_record(db, Service, record_id, auth)
-    if record.archived_at is not None:
-        raise HTTPException(409, "Restore this service before editing it.")
     changes = {}
     encoded = data.model_dump(mode="json", exclude_unset=True)
     for field, value in data.model_dump(exclude_unset=True).items():
@@ -51,6 +51,7 @@ def edit_service(db, auth, record_id, data, request_id):
 
 
 def archive_service(db, auth, record_id, archived, request_id):
+    lock_company(db, auth.company_id)
     record = get_tenant_record(db, Service, record_id, auth)
     if (record.archived_at is not None) == archived:
         return record

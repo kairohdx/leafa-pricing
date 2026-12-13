@@ -34,14 +34,14 @@ export function UnitField({ label, units, value, onChange, baseCode, error }: {
   </SelectInput>
 }
 
-export function useList<T>(path: string, initial = '') {
+export function useList<T>(path: string, initial = '', initialPage = 1) {
   const { economy } = usePreferences()
   const [input, setInput] = useState(initial)
   const [submitted, setSubmitted] = useState(initial)
   const debounced = useDebounced(input)
   const search = (economy ? submitted : debounced).trim()
   const key = JSON.stringify([path, search, economy])
-  const [paging, setPaging] = useState({ key, page: 1 })
+  const [paging, setPaging] = useState({ key, page: initialPage })
   const page = paging.key === key ? paging.page : 1
   const pageSize = economy ? 10 : 20
   const query = new URLSearchParams({ page: String(page), page_size: String(pageSize), search })
@@ -52,7 +52,7 @@ export function useList<T>(path: string, initial = '') {
     if (search === input.trim()) op.reload()
     setPaging({ key, page: 1 })
   }
-  return { ...op, input, setInput, onSubmit, search, onChange: (page: number) => setPaging({ key, page }) }
+  return { ...op, input, setInput, onSubmit, search, page, onChange: (page: number) => setPaging({ key, page }) }
 }
 
 type Pickable = OperationalMaterial | OperationalStage | Rule

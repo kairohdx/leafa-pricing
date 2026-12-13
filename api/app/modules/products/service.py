@@ -4,6 +4,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.core.dependencies import get_tenant_record, tenant_statement
+from app.core.tenant_write import lock_company
+from app.core.data_dependencies import archived_product_dependencies, archived_product_dependency_page
 from app.db.pagination import paginate
 from app.db.types import utc_now
 from app.modules.audit.models import AuditEvent
@@ -43,6 +45,7 @@ def list_products(db, auth, params, search=None, archived=False):
 
 
 def create(db, auth, data, request_id):
+    lock_company(db, auth.company_id)
     if data.pricing_rule_id is not None:
         rule = get_tenant_record(db, PricingRule, data.pricing_rule_id, auth)
         editable(rule)
@@ -53,8 +56,8 @@ def create(db, auth, data, request_id):
 
 
 def edit(db, auth, product_id, data, request_id):
+    lock_company(db, auth.company_id)
     product = get_tenant_record(db, Product, product_id, auth)
-    editable(product)
     changes = {}
     if "pricing_rule_id" in data.model_fields_set and data.pricing_rule_id is not None:
         rule = get_tenant_record(db, PricingRule, data.pricing_rule_id, auth)
@@ -69,9 +72,22 @@ def edit(db, auth, product_id, data, request_id):
 
 
 def archive(db, auth, product_id, archived, request_id):
+    lock_company(db, auth.company_id)
     product = get_tenant_record(db, Product, product_id, auth)
     if (product.archived_at is not None) == archived:
         return detail(db, auth, product_id)
+    if not archived:
+        if product.sku and db.scalar(select(Product.id).where(Product.company_id == auth.company_id,
+                Product.archived_at.is_(None), Product.sku == product.sku, Product.id != product.id)):
+            raise HTTPException(409, {"code": "sku_in_use", "message": "Este SKU já está em uso por outro produto ativo.",
+                "field_errors": [{"field": "sku", "code": "sku_in_use"}],
+                "details": {"type": "sku_in_use", "field": "sku"}})
+        total, missing = archived_product_dependency_page(db, auth.company_id, product.id, 1, 3)
+        if total:
+            raise HTTPException(409, {"code": "archived_dependencies",
+                "message": "Restaure ou remova as dependências arquivadas antes de restaurar o produto.",
+                "details": {"type": "archived_dependencies", "total": total, "entity_id": str(product.id),
+                            "entity_type": "archived_product", "items": missing}})
     product.archived_at = utc_now() if archived else None
     return finish(db, auth, product, "archive" if archived else "restore", {"archived": archived}, request_id)
 
@@ -84,8 +100,8 @@ def component(db, auth, product_id, component_id):
 
 
 def add_material(db, auth, product_id, data, request_id):
+    lock_company(db, auth.company_id)
     product = get_tenant_record(db, Product, product_id, auth)
-    editable(product)
     material = get_tenant_record(db, Material, data.material_id, auth)
     editable(material)
     compatible(db, material.purchase_unit_code, data.unit_code)
@@ -100,8 +116,8 @@ def add_material(db, auth, product_id, data, request_id):
 
 
 def edit_material(db, auth, product_id, component_id, data, request_id):
+    lock_company(db, auth.company_id)
     product = get_tenant_record(db, Product, product_id, auth)
-    editable(product)
     record = component(db, auth, product_id, component_id)
     material = get_tenant_record(db, Material, record.material_id, auth)
     editable(material)
@@ -121,8 +137,8 @@ def edit_material(db, auth, product_id, component_id, data, request_id):
 
 
 def remove_material(db, auth, product_id, component_id, request_id):
+    lock_company(db, auth.company_id)
     product = get_tenant_record(db, Product, product_id, auth)
-    editable(product)
     record = component(db, auth, product_id, component_id)
     audit(db, auth, product, "component_remove", {"component_id": str(record.id), "material_id": str(record.material_id),
                                                 "quantity": str(record.quantity), "unit_code": record.unit_code}, request_id)

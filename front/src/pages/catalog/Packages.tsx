@@ -56,9 +56,9 @@ function PackageContent({ initial, material, back }: { initial: MaterialPackage;
   const [editing, setEditing] = useState(false)
   const admin = identity!.user.role === 'admin'
   return <><PageHeading section="EMBALAGENS" title={item.name} description={`Material: ${material.name}`}><Link className="button secondary" to={back}>Voltar ao material</Link></PageHeading>
-    {editing && admin && !item.archived_at && !material.archived_at ? <PackageForm item={item} material={material} back={back} /> : <section className="detail-card"><dl className="details"><div><dt>Quantidade</dt><dd>{decimalText(item.quantity)} {item.unit_code}</dd></div><div><dt>Situação</dt><dd>{item.archived_at ? 'Arquivada' : 'Ativa'}</dd></div></dl>
+    {editing && admin && !material.archived_at ? <PackageForm item={item} material={material} back={back} /> : <section className="detail-card"><dl className="details"><div><dt>Quantidade</dt><dd>{decimalText(item.quantity)} {item.unit_code}</dd></div><div><dt>Situação</dt><dd>{item.archived_at ? 'Arquivada' : 'Ativa'}</dd></div></dl>
       {material.archived_at && <p className="info-note">O material está arquivado. Restaure-o antes de editar ou restaurar a embalagem.</p>}
-      {admin && <div className="form-actions">{!item.archived_at && !material.archived_at && <button className="button secondary" onClick={() => setEditing(true)}>Editar embalagem</button>}<ArchiveButton item={item} path={`/material-packages/${item.id}`} disabled={Boolean(item.archived_at && material.archived_at)} onSaved={setItem} /></div>}
+      {admin && <div className="form-actions">{!material.archived_at && <button className="button secondary" onClick={() => setEditing(true)}>Editar embalagem</button>}<ArchiveButton item={item} path={`/material-packages/${item.id}`} disabled={Boolean(item.archived_at && material.archived_at)} onSaved={setItem} /></div>}
     </section>}
   </>
 }

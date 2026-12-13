@@ -34,12 +34,12 @@ def test_service_crud_and_audit(accounts):
         assert client.post(f"/services/{record_id}/archive", headers=admin).status_code == 200
     assert client.get("/services", headers=admin).json()["total"] == 0
     assert client.get("/services?archived=true", headers=admin).json()["total"] == 1
-    assert client.patch(f"/services/{record_id}", headers=admin, json={"name": "No"}).status_code == 409
+    assert client.patch(f"/services/{record_id}", headers=admin, json={"name": "No"}).status_code == 200
     for _ in range(2):
         assert client.post(f"/services/{record_id}/restore", headers=admin).status_code == 200
     with Session(client.app.state.engine) as db:
         events = list(db.scalars(select(AuditEvent).where(AuditEvent.entity_id == UUID(record_id)).order_by(AuditEvent.occurred_at)))
-        assert [e.action for e in events] == ["create", "update", "update", "archive", "restore"]
+        assert [e.action for e in events] == ["create", "update", "update", "archive", "update", "restore"]
         assert events[1].changes["base_price"] == {"before": "50.00", "after": "60.25"}
         assert events[1].request_id == updated.headers["x-request-id"]
     assert client.delete(f"/services/{record_id}", headers=admin).status_code == 405

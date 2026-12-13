@@ -2,7 +2,9 @@ import { useId, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Calculator, ChevronDown, Ellipsis, Pencil, Plus } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
+import { MoneyValue } from '../components/MoneyValue'
 import { useFormAction } from '../api/hooks'
+import { ApiError } from '../api/client'
 import type { Product } from '../pages/catalog/types'
 import { Picker, UnitField, useList, useUnits, type OperationalMaterial, type OperationalStage } from './catalog'
 import { usePreferences } from './preferences'
@@ -17,16 +19,20 @@ const quantityOptions = { scale: 6, max: '9223372036854.775807', allowZero: fals
 const steps = ['Identificação do produto', 'Materiais utilizados', 'Custos de produção', 'Definir preço de venda', 'Conferir produto']
 
 type ListedProduct = Omit<Product, 'materials' | 'production_stages'> & {
-  total_cost: string | null; reference_price: string | null; can_delete: boolean
+  total_cost: string | null; reference_price: string | null
 }
 type ProductDetail = Product & { material_records: OperationalMaterial[]; pricing_rule: Rule | null }
 
 export function ProductList() {
   const { api, identity } = useAuth()
-  const state = useLocation().state as { message?: string } | null
-  const [archived, setArchived] = useState(false)
-  const list = useList<ListedProduct>('/operational/products?archived=' + archived)
-  const [action, setAction] = useState<{ kind: 'archive' | 'restore' | 'delete'; row: ListedProduct }>()
+  const location = useLocation()
+  const state = location.state as { message?: string } | null
+  const [params, setParams] = useSearchParams()
+  const archived = params.get('archived') === 'true'
+  const initialSearch = params.get('search') || ''
+  const initialPage = Math.max(1, Number(params.get('page')) || 1)
+  const list = useList<ListedProduct>('/operational/products?archived=' + archived, initialSearch, initialPage)
+  const [action, setAction] = useState<{ kind: 'archive' | 'restore'; row: ListedProduct; loading?: boolean; error?: string; retryCheck?: boolean; blocked?: { total: number; items: { id: string; name: string; type_name: string; state: string }[] } }>()
   const [message, setMessage] = useState(state?.message ?? '')
   const form = useFormAction()
   const admin = identity?.user.role === 'admin'
@@ -34,23 +40,60 @@ export function ProductList() {
     if (!action) return
     await form.run(async () => {
       const { row, kind } = action
-      if (kind === 'delete') await api('/operational/products/' + row.id, { method: 'DELETE' })
-      else await api('/products/' + row.id + '/' + kind, { method: 'POST' })
+      try { await api('/products/' + row.id + '/' + kind, { method: 'POST' }) }
+      catch (cause) {
+        if (cause instanceof ApiError && cause.code === 'archived_dependencies' && cause.details) {
+          setAction({ kind, row, blocked: { total: cause.details.total ?? 0,
+            items: (cause.details.items ?? []).map(item => ({ ...item, type_name: item.type_name || item.type || 'Dependência', state: item.state || 'Arquivada' })) } })
+          return
+        }
+        if (cause instanceof ApiError && cause.code === 'sku_in_use') {
+          setAction({ kind, row, error: 'Não é possível restaurar o produto: este SKU está em uso por outro produto ativo.' })
+          return
+        }
+        throw cause
+      }
       setAction(undefined)
-      setMessage(kind === 'delete' ? 'Produto excluído.' : kind === 'archive' ? 'Produto desativado.' : 'Produto reativado.')
+      setMessage(kind === 'archive' ? 'Produto arquivado.' : 'Produto restaurado.')
       list.reload()
-    }, { conflict: 'Este produto está sendo utilizado e não pode ser excluído.' })
+    })
   }
+  async function requestAction(row: ListedProduct, kind: 'archive' | 'restore') {
+    setAction({ row, kind, loading: kind === 'restore' })
+    if (kind === 'archive') return
+    try {
+      const query = new URLSearchParams({ page: '1', page_size: '3' })
+      const dependencies = await api<{ total: number; items: { id: string; name: string; type_name: string; state: string }[] }>(`/dependencies/archived_product/${row.id}?${query}`)
+      setAction({ row, kind, ...(dependencies.total ? { blocked: dependencies } : {}) })
+    } catch {
+      setAction({ row, kind, retryCheck: true, error: 'Não foi possível verificar as dependências arquivadas. Tente novamente.' })
+    }
+  }
+  function setArchivedView(value: boolean) {
+    const next = new URLSearchParams(params)
+    next.set('archived', String(value)); next.delete('page')
+    setParams(next)
+  }
+  function submitSearch(event: FormEvent) {
+    list.onSubmit(event)
+    const next = new URLSearchParams(params)
+    if (list.input.trim()) next.set('search', list.input.trim()); else next.delete('search')
+    next.delete('page'); setParams(next)
+  }
+  const returnTo = location.pathname + location.search
   return <>
     <header className="op-heading"><div><h1>Meus produtos</h1><p>Cadastre seus produtos e organize os custos de cada um.</p></div>
       {admin && <Link className="op-button op-primary" to={listPath + '/novo'}><Plus size={16} aria-hidden="true" />Novo produto</Link>}
     </header>
     <div className="op-stack" aria-busy={Boolean(list.loading || list.stale)}>
-      <form className="op-search" onSubmit={list.onSubmit}>
+      <form className="op-search" onSubmit={submitSearch}>
         <SearchInput label="Buscar produtos" placeholder="Buscar por nome ou código..." value={list.input} onChange={list.setInput} />
         <Button type="submit">Buscar</Button>
-        <label className="op-inline-check"><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} /> Mostrar desativados</label>
       </form>
+      <nav className="op-tabs" aria-label="Visualização dos produtos">
+        <button type="button" aria-pressed={!archived} onClick={() => setArchivedView(false)}>Ativos</button>
+        <button type="button" aria-pressed={archived} onClick={() => setArchivedView(true)}>Arquivados</button>
+      </nav>
       <Status loading={Boolean(list.loading && !list.stale)} loadingMessage="Carregando produtos..." error={list.error}
         retry={list.reload} stale={list.stale}
         staleMessage="A lista anterior permanece visível enquanto os produtos são atualizados." />
@@ -60,34 +103,45 @@ export function ProductList() {
           <th scope="col">Preço de referência</th><th scope="col">Ações</th></tr></thead>
         <tbody>{list.data.items.map(row => <tr key={row.id}>
           <th scope="row">{row.name}{row.sku && <small className="op-row-subtitle">{row.sku}</small>}</th>
-          <td>{row.archived_at ? 'Desativado' : 'Ativo'}</td><td className="op-amount">{money(row.total_cost)}</td>
-          <td className="op-amount">{money(row.reference_price)}</td><td><div className="op-actions op-product-actions">
-            {admin && !row.archived_at && <Link className="op-button op-table-action" to={listPath + '/' + row.id}><Pencil size={14} aria-hidden="true" />Editar</Link>}
+          <td>{row.archived_at ? 'Arquivado' : 'Ativo'}</td><td className="op-amount"><MoneyValue>{money(row.total_cost)}</MoneyValue></td>
+          <td className="op-amount"><MoneyValue>{money(row.reference_price)}</MoneyValue></td><td><div className="op-actions op-product-actions">
+            {admin && <Link className="op-button op-table-action" to={listPath + '/' + row.id} state={{ returnTo }}><Pencil size={14} aria-hidden="true" />Editar</Link>}
             {!row.archived_at && <Link className="op-button op-table-action" to={'/operacao/precificacao?produto=' + row.id}><Calculator size={14} aria-hidden="true" />Simular</Link>}
-            {admin && <ProductRowActions row={row} onAction={kind => setAction({ row, kind })} />}
+            {admin && <ProductRowActions row={row} onAction={kind => void requestAction(row, kind)} />}
       </div></td>
         </tr>)}</tbody>
       </table></div> : <p className="op-panel">{list.stale ? 'Atualizando a lista de produtos...'
         : list.search ? 'Não encontramos produtos com esse nome ou código.'
-          : archived ? 'Nenhum produto desativado.' : 'Você ainda não cadastrou nenhum produto.'}</p>}
-        <Pager page={list.data} onChange={list.onChange} /></>}
+          : archived ? 'Nenhum produto arquivado.' : 'Você ainda não cadastrou nenhum produto.'}</p>}
+        <Pager page={list.data} onChange={page => { list.onChange(page); const next = new URLSearchParams(params); next.set('page', String(page)); setParams(next) }} /></>}
     </div>
-    {action && <Dialog title={action.kind === 'delete' ? 'Excluir produto' : action.kind === 'archive' ? 'Desativar produto' : 'Reativar produto'}
+    {action && <Dialog title={action.kind === 'archive' ? 'Arquivar produto' : 'Restaurar produto'}
       onClose={() => setAction(undefined)} busy={form.busy}>
-      <p>{action.row.name}</p>
-      {action.kind === 'delete' && <p>A composição deste produto também será removida.</p>}
+      <p>{action.kind === 'archive' ? `Deseja arquivar ${action.row.name}?` : `Deseja restaurar ${action.row.name}?`}</p>
+      <p className="op-muted">O histórico e a composição serão preservados.</p>
+      {action.loading ? <Status loading loadingMessage="Verificando se o produto pode ser restaurado..." /> : action.error ? <><Status error={action.error} />
+        {action.retryCheck && <Button onClick={() => void requestAction(action.row, action.kind)}>Verificar novamente</Button>}
+        {action.kind === 'restore' && <Link className="op-button op-secondary" to={listPath + '/' + action.row.id} state={{ returnTo }}>Editar produto</Link>}
+      </> : action.blocked ? <section className="op-dependency-notice">
+        <p>Não é possível restaurar o produto. {action.blocked.total} {action.blocked.total === 1 ? 'dependência arquivada impede' : 'dependências arquivadas impedem'} a restauração:</p>
+        <ul>{action.blocked.items.slice(0, 3).map(item => <li key={item.id}><strong>{item.name}</strong><small>{item.type_name} · {item.state}</small></li>)}</ul>
+        <p className="op-muted">Restaure as dependências ou remova seus vínculos no produto antes de continuar.</p>
+        {action.blocked.total > 3 && <Link to={`/operacao/dependencias/archived_product/${action.row.id}`} state={{ returnTo }}>Consultar todas as dependências</Link>}
+        <Link className="op-button op-secondary" to={listPath + '/' + action.row.id} state={{ returnTo }}>Editar produto</Link>
+      </section> : <><p>{action.kind === 'archive' ? `Deseja arquivar ${action.row.name}?` : `Deseja restaurar ${action.row.name}?`}</p>
+        <p className="op-muted">O histórico e a composição serão preservados.</p></>}
       <Status error={form.error} />
       <div className="op-actions op-actions-end"><Button disabled={form.busy} onClick={() => setAction(undefined)}>Cancelar</Button>
-        <Button tone={action.kind === 'delete' ? 'danger' : 'primary'} disabled={form.busy} onClick={() => void confirm()}>
-          {action.kind === 'delete' ? 'Excluir' : action.kind === 'archive' ? 'Desativar' : 'Reativar'}
-        </Button>
+        {!action.loading && !action.error && !action.blocked && <Button tone={action.kind === 'archive' ? 'danger' : 'primary'} disabled={form.busy} onClick={() => void confirm()}>
+          {action.kind === 'archive' ? 'Arquivar' : 'Restaurar'}
+        </Button>}
       </div>
     </Dialog>}
   </>
 }
 
 function ProductRowActions({ row, onAction }: {
-  row: ListedProduct; onAction: (kind: 'archive' | 'restore' | 'delete') => void
+  row: ListedProduct; onAction: (kind: 'archive' | 'restore') => void
 }) {
   const menuId = useId()
   const menu = useRef<HTMLDivElement>(null)
@@ -107,9 +161,8 @@ function ProductRowActions({ row, onAction }: {
       onClick={closeMenu}>
       <Link className="op-button op-secondary" to={listPath + '/novo?duplicar=' + row.id}>Duplicar produto</Link>
       <Button onClick={() => onAction(row.archived_at ? 'restore' : 'archive')}>
-        {row.archived_at ? 'Reativar produto' : 'Desativar produto'}
+        {row.archived_at ? 'Restaurar produto' : 'Arquivar produto'}
       </Button>
-      {row.can_delete && <Button tone="danger" onClick={() => onAction('delete')}>Excluir produto</Button>}
     </div>
   </>
 }
@@ -172,17 +225,19 @@ function productBody(draft: Draft) {
 export function ProductEditor() {
   const { identity } = useAuth()
   const { id } = useParams()
+  const location = useLocation()
+  const destination = (location.state as { returnTo?: string } | null)?.returnTo
+  const returnTo = destination?.startsWith(listPath) ? destination : listPath
   const [params] = useSearchParams()
   const source = id || params.get('duplicar')
   const admin = identity?.user.role === 'admin'
   const record = useQuery<ProductDetail>(source && admin ? '/operational/products/' + encodeURIComponent(source) : null)
   if (!admin) return <><h1>Acesso restrito</h1><p>Produtos podem ser cadastrados e editados por administradores da empresa.</p><Link to={listPath}>Voltar aos produtos</Link></>
   if (record.loading || record.error) return <Status loading={record.loading} loadingMessage="Carregando produtos..." error={record.error} retry={record.reload} />
-  if (id && record.data?.archived_at) return <><h1>Produto desativado</h1><p>Reative o produto na lista antes de editar.</p><Link to={listPath}>Voltar aos produtos</Link></>
-  return <ProductWizard key={source || 'new'} source={record.data} editing={Boolean(id)} />
+  return <ProductWizard key={source || 'new'} source={record.data} editing={Boolean(id)} returnTo={returnTo} />
 }
 
-function ProductWizard({ source, editing }: { source?: ProductDetail; editing: boolean }) {
+function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; editing: boolean; returnTo: string }) {
   const { api } = useAuth()
   const navigate = useNavigate()
   const { economy, simulation } = usePreferences()
@@ -195,6 +250,7 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
   const [drawer, setDrawer] = useState<'material' | 'stage' | 'rule'>()
   const [picker, setPicker] = useState<'material' | 'stage' | 'rule'>()
   const [validation, setValidation] = useState<Record<string, string>>({})
+  const [skuChecking, setSkuChecking] = useState(false)
   const [message, setMessage] = useState('')
   const [discount, setDiscount] = useState(simulation.referenceDiscount)
   const [manualPreview, setManualPreview] = useState<string>()
@@ -251,21 +307,43 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
     }
     return {}
   }
-  function advance() {
+  async function validateSku() {
+    const sku = draft.sku.trim()
+    if (!sku) { setValidation(previous => { const next = { ...previous }; delete next.sku; return next }); return true }
+    setSkuChecking(true)
+    try {
+      const query = new URLSearchParams({ sku, ...(editing && source ? { exclude_product_id: source.id } : {}) })
+      const result = await api<{ available: boolean }>('/operational/products/sku-availability?' + query)
+      if (!result.available && !source?.archived_at) {
+        setValidation(previous => ({ ...previous, sku: 'Este SKU já está em uso por outro produto ativo.' }))
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('.op-product-form [aria-invalid="true"]')?.focus())
+        return false
+      }
+      setValidation(previous => { const next = { ...previous }; delete next.sku; return next })
+      if (!result.available && source?.archived_at) setMessage('Este SKU está em uso por outro produto ativo. O produto arquivado pode ser salvo, mas não poderá ser restaurado até o conflito ser resolvido.')
+      return true
+    } catch {
+      setValidation(previous => ({ ...previous, sku: 'Não foi possível verificar este SKU. Tente novamente.' }))
+      return false
+    } finally { setSkuChecking(false) }
+  }
+  async function advance() {
     const issues = issuesFor(step)
     setValidation(issues)
     if (Object.keys(issues).length) { focusInvalidField(); return }
+    if (step === 0 && !await validateSku()) return
     const next = step + 1
     setValidatedSteps(previous => previous.includes(step) ? previous : [...previous, step])
     setFurthest(previous => Math.max(previous, next))
     changeStep(next)
   }
-  function goToCompleted(next: number) {
+  async function goToCompleted(next: number) {
     if (next > step) {
       for (const current of [0, 1, 2, 3, 4].slice(step, next)) {
         const issues = issuesFor(current)
         setValidation(issues)
         if (Object.keys(issues).length) { focusInvalidField(); return }
+        if (current === 0 && !await validateSku()) return
         setValidatedSteps(previous => previous.includes(current) ? previous : [...previous, current])
       }
     }
@@ -273,17 +351,25 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
   }
   async function save(event: FormEvent) {
     event.preventDefault()
-    if (step < 4) { advance(); return }
+    if (step < 4) { await advance(); return }
     for (const current of [0, 1, 2, 3]) {
       const issues = issuesFor(current)
       if (Object.keys(issues).length) { setValidation(issues); changeStep(current); focusInvalidField(); return }
     }
     await form.run(async () => {
-      await api<Product>('/operational/products' + (editing ? '/' + source!.id : ''), {
-        method: editing ? 'PUT' : 'POST', body: JSON.stringify(body),
-      })
-      navigate(listPath, { state: { message: editing ? 'Alterações salvas.' : 'Produto cadastrado com sucesso.' } })
-    }, { conflict: 'Esse código já está em uso ou um item foi alterado. Confira os dados do produto.' })
+      try {
+        await api<Product>('/operational/products' + (editing ? '/' + source!.id : ''), {
+          method: editing ? 'PUT' : 'POST', body: JSON.stringify(body),
+        })
+        navigate(returnTo, { state: { message: editing ? 'Alterações salvas.' : 'Produto cadastrado com sucesso.' } })
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.code === 'sku_in_use') {
+          setValidation(previous => ({ ...previous, sku: 'Este SKU já está em uso por outro produto ativo.' }))
+          changeStep(0)
+        }
+        throw cause
+      }
+    })
   }
   function addMaterial(item: OperationalMaterial, created = false) {
     setDraft(previous => ({ ...previous, materials: [...previous.materials, { item, quantity: '1', unit_code: item.purchase_unit_code }] }))
@@ -312,7 +398,7 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
   return <>
     <GuardChanges dirty={!form.busy && dirty} />
     <header className="op-heading"><div><h1>{editing ? 'Editar produto' : source ? 'Duplicar produto' : 'Novo produto'}</h1>
-      <p>Etapa {step + 1} de 5</p></div><Link className="op-button" to={listPath}>Cancelar</Link>
+      <p>Etapa {step + 1} de 5</p></div><Link className="op-button" to={returnTo}>Cancelar</Link>
     </header>
     <ol className="op-stepper" aria-label="Etapas do cadastro">{steps.map((name, index) => <li key={name}>
       <Button className={'op-step-button op-step-' + (index === step ? 'current' : validatedSteps.includes(index) ? 'complete' : 'pending')}
@@ -332,7 +418,7 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
             <h3>Qual produto você quer cadastrar?</h3><p>Escolha um nome que facilite encontrar o produto depois.</p>
             <TextInput label="Nome do produto" value={draft.name} required maxLength={180} placeholder="Ex.: Camiseta tradicional M"
               onChange={name => { invalidateFrom(0); setDraft(previous => ({ ...previous, name })) }} error={errors.name} />
-            <SkuInput label="Código ou SKU (opcional)" value={draft.sku} onChange={sku => { invalidateFrom(0); setDraft(previous => ({ ...previous, sku })) }}
+            <SkuInput label="Código ou SKU (opcional)" value={draft.sku} onChange={sku => { invalidateFrom(0); setDraft(previous => ({ ...previous, sku })); setValidation(previous => { const next = { ...previous }; delete next.sku; return next }) }}
               help="Se você não utiliza códigos para seus produtos, deixe em branco." error={errors.sku} />
             {(editing || source?.description) && <TextArea label="Descrição (opcional)" value={draft.description}
               onChange={description => { invalidateFrom(0); setDraft(previous => ({ ...previous, description })) }} />}
@@ -352,7 +438,7 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
                   : <UnitField label="Unidade de consumo" units={units.data ?? []} value={row.unit_code} baseCode={row.item.purchase_unit_code}
                     onChange={unit_code => editMaterial(index, { unit_code, quantity: '' })} error={errors['materials.' + index + '.unit_code']} />}
               </div>
-              <p className="op-cost-line"><span>Subtotal</span><strong>{money(materialAmount(row.item.id))}</strong></p>
+              <p className="op-cost-line"><span>Subtotal</span><strong><MoneyValue>{money(materialAmount(row.item.id))}</MoneyValue></strong></p>
             </section>)}
             <p className="op-muted">Você pode usar uma unidade diferente da compra. O custo será convertido automaticamente.</p>
             <p className="op-muted">Inclua como material a embalagem que vai com o produto.</p>
@@ -373,7 +459,7 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
               {errors['production_stages.' + index + '.production_stage_id'] && <p className="op-error">{errors['production_stages.' + index + '.production_stage_id']}</p>}
               <div className="op-grid"><QuantityInput label="Quantidade utilizada" value={row.quantity} required
                 onChange={quantity => { invalidateFrom(2); setDraft(previous => ({ ...previous, stages: previous.stages.map((entry, rowIndex) => rowIndex === index ? { ...entry, quantity } : entry) })) }}
-                error={errors['production_stages.' + index + '.quantity']} /><p className="op-cost-line"><span>Subtotal</span><strong>{money(stageAmount(row.item.id))}</strong></p></div>
+                error={errors['production_stages.' + index + '.quantity']} /><p className="op-cost-line"><span>Subtotal</span><strong><MoneyValue>{money(stageAmount(row.item.id))}</MoneyValue></strong></p></div>
             </section>)}
             <div className="op-picker-heading">
               <Button className="op-picker-toggle" aria-expanded={picker === 'stage'} aria-controls="stage-picker"
@@ -391,7 +477,7 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
               {draft.rule.archived_at && <p className="op-warning">Esta regra foi desativada.</p>}
               <p>{selectedStrategy ?? 'Selecione uma regra para calcular o preço de referência.'}</p>
               {draft.rule && <dl className="op-metrics">{configurationRows(draft.rule).map(({ label, value, kind }) =>
-                <div key={label}><dt>{strategyFieldLabel(draft.rule!.strategy_key, label, label)}</dt><dd>{kind === 'money' ? money(value)
+                <div key={label}><dt>{strategyFieldLabel(draft.rule!.strategy_key, label, label)}</dt><dd>{kind === 'money' ? <MoneyValue>{money(value)}</MoneyValue>
                   : kind === 'number' ? decimal(value) + '×'
                     : kind === 'percentage' ? decimal(value) + '%' : value}</dd></div>)}</dl>}
             </section> : <p className="op-notice">Selecione uma regra de preço para calcular o preço de referência.</p>}
@@ -408,17 +494,17 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
             <h3>Materiais utilizados</h3>
             {draft.materials.length ? <ul className="op-review-list">{draft.materials.map(row => <li key={row.item.id}>
               <strong>{row.item.name}</strong><span className="op-review-detail"><span>{decimal(row.quantity)} {row.unit_code}</span>
-                <strong className="op-money-value">{money(materialAmount(row.item.id))}</strong></span>
+                <strong className="op-money-value"><MoneyValue>{money(materialAmount(row.item.id))}</MoneyValue></strong></span>
             </li>)}</ul> : <p>Nenhum material.</p>}
             <h3>Custos de produção</h3>
             {draft.stages.length ? <ul className="op-review-list">{draft.stages.map(row => <li key={row.item.id}>
               <strong>{row.item.name}</strong><span className="op-review-detail"><span>{decimal(row.quantity)}</span>
-                <strong className="op-money-value">{money(stageAmount(row.item.id))}</strong></span>
+                <strong className="op-money-value"><MoneyValue>{money(stageAmount(row.item.id))}</MoneyValue></strong></span>
             </li>)}</ul> : <p>Nenhuma etapa de produção.</p>}
             <dl className="op-metrics op-review-totals">
-              <div><dt>Subtotal de materiais</dt><dd>{displayed ? money(displayed.material_cost) : '—'}</dd></div>
-              <div><dt>Subtotal de produção</dt><dd>{displayed ? money(displayed.production_cost) : '—'}</dd></div>
-              <div><dt>Custo total do produto</dt><dd>{displayed?.total_cost != null ? money(displayed.total_cost) : '—'}</dd></div>
+              <div><dt>Subtotal de materiais</dt><dd>{displayed ? <MoneyValue>{money(displayed.material_cost)}</MoneyValue> : '—'}</dd></div>
+              <div><dt>Subtotal de produção</dt><dd>{displayed ? <MoneyValue>{money(displayed.production_cost)}</MoneyValue> : '—'}</dd></div>
+              <div><dt>Custo total do produto</dt><dd>{displayed?.total_cost != null ? <MoneyValue>{money(displayed.total_cost)}</MoneyValue> : '—'}</dd></div>
             </dl>
           </>}
         </form>
@@ -428,10 +514,10 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
         </div>
         <div id="stage-picker" hidden={picker !== 'stage'}>
           {picker === 'stage' && <Picker<OperationalStage> path="/operational/production-stages" label="Etapas de produção disponíveis"
-            selected={draft.stages.map(row => row.item.id)} onPick={row => addStage(row)} describe={row => money(row.cost_per_unit)} />}
+            selected={draft.stages.map(row => row.item.id)} onPick={row => addStage(row)} describe={row => <MoneyValue>{money(row.cost_per_unit)}</MoneyValue>} />}
         </div>
         <div className="op-actions op-actions-end">
-          <Button form="product-editor-form" type="submit" tone="primary" disabled={form.busy}>
+          <Button form="product-editor-form" type="submit" tone="primary" disabled={form.busy || skuChecking}>
             {form.busy ? 'Salvando...' : step < 4 ? 'Continuar' : editing ? 'Salvar alterações' : 'Salvar produto'}
           </Button>
         </div>
@@ -440,14 +526,14 @@ function ProductWizard({ source, editing }: { source?: ProductDetail; editing: b
           describe={row => row.is_default ? 'Regra padrão' : strategyName(row.strategy_key)} />}
       </div>
       <aside className="op-panel op-stack op-wizard-summary" aria-label="Resumo de custos" aria-busy={Boolean(query.loading || previewStale)}>
-        <div className="op-cost-summary"><h2>Custo do produto</h2><strong className="op-total">{displayed?.total_cost != null ? money(displayed.total_cost) : '—'}</strong></div>
+        <div className="op-cost-summary"><h2>Custo do produto</h2><strong className="op-total">{displayed?.total_cost != null ? <MoneyValue>{money(displayed.total_cost)}</MoneyValue> : '—'}</strong></div>
         <dl className="op-metrics op-cost-breakdown">
-          <div><dt>Materiais</dt><dd>{displayed ? money(displayed.material_cost) : '—'}</dd></div>
-          <div><dt>Produção</dt><dd>{displayed ? money(displayed.production_cost) : '—'}</dd></div>
+          <div><dt>Materiais</dt><dd>{displayed ? <MoneyValue>{money(displayed.material_cost)}</MoneyValue> : '—'}</dd></div>
+          <div><dt>Produção</dt><dd>{displayed ? <MoneyValue>{money(displayed.production_cost)}</MoneyValue> : '—'}</dd></div>
         </dl>
-        <dl className="op-metrics"><div><dt>Preço de referência</dt><dd>{displayed?.reference_price != null ? money(displayed.reference_price) : '—'}</dd></div>
-          <div><dt>Preço com desconto</dt><dd>{displayed?.effective_price != null ? money(displayed.effective_price) : '—'}</dd></div>
-          <div><dt>Ganho estimado por unidade</dt><dd className={displayed?.estimated_gain?.startsWith('-') ? 'op-loss' : undefined}>{displayed?.estimated_gain != null ? money(displayed.estimated_gain) : '—'}</dd></div></dl>
+        <dl className="op-metrics"><div><dt>Preço de referência</dt><dd>{displayed?.reference_price != null ? <MoneyValue>{money(displayed.reference_price)}</MoneyValue> : '—'}</dd></div>
+          <div><dt>Preço com desconto</dt><dd>{displayed?.effective_price != null ? <MoneyValue>{money(displayed.effective_price)}</MoneyValue> : '—'}</dd></div>
+          <div><dt>Ganho estimado por unidade</dt><dd className={displayed?.estimated_gain?.startsWith('-') ? 'op-loss' : undefined}>{displayed?.estimated_gain != null ? <MoneyValue>{money(displayed.estimated_gain)}</MoneyValue> : '—'}</dd></div></dl>
         <p className="op-error op-wizard-loss" aria-live="polite" aria-hidden={!previewLoss}>
           {previewLoss
             ? 'Com esse preço, você terá prejuízo por unidade vendida, considerando os custos e taxas informados.' : '\u00a0'}

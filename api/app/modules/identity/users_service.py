@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.dependencies import AuthContext, get_tenant_record, tenant_statement
 from app.core.security import hash_password, verify_password
+from app.core.tenant_write import lock_company
 from app.db.pagination import paginate
 from app.db.types import utc_now
 from app.modules.audit.models import AuditEvent
@@ -45,11 +46,22 @@ def list_users(db, auth, params, search=None, active=None):
 
 
 def edit_user(db: Session, auth: AuthContext, user_id: UUID, data: UserUpdate | ProfileUpdate, request_id: str):
+    access_fields = isinstance(data, UserUpdate) and bool({"is_active", "role"} & data.model_fields_set)
+    if access_fields or getattr(data, "password", None) is not None:
+        lock_company(db, auth.company_id)
     user = get_tenant_record(db, User, user_id, auth)
     values = data.model_dump(exclude_unset=True, exclude={"password"})
     # Administrative self-lockout is disallowed; another admin manages this account.
     if user.id == auth.user.id and (values.get("is_active") is False or ("role" in values and values["role"] != user.role)):
         raise HTTPException(409, "Cannot deactivate yourself or change your own role.")
+    loses_admin = user.is_active and user.role == UserRole.ADMIN and (
+        values.get("is_active") is False or values.get("role", user.role) != UserRole.ADMIN)
+    if loses_admin:
+        other_admin = db.scalar(select(User.id).where(User.company_id == auth.company_id,
+            User.is_active.is_(True), User.role == UserRole.ADMIN, User.id != user.id).limit(1))
+        if other_admin is None:
+            raise HTTPException(409, {"message": "A empresa precisa manter ao menos um administrador ativo.",
+                                      "details": {"type": "last_active_admin"}})
     changes = {}
     for field, value in values.items():
         before = getattr(user, field)
@@ -70,6 +82,7 @@ def edit_user(db: Session, auth: AuthContext, user_id: UUID, data: UserUpdate | 
 
 
 def change_password(db, auth, data: PasswordChange, request_id):
+    lock_company(db, auth.company_id)
     if not verify_password(data.current_password.get_secret_value(), auth.user.password_hash):
         raise HTTPException(403, "Current password is incorrect.")
     auth.user.password_hash = hash_password(data.new_password.get_secret_value())

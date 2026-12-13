@@ -29,7 +29,7 @@ test('regras: simulador, padrão, conflito de versão, arquivo e restauração',
   await page.getByLabel('Nome da regra').fill('Margem de referência')
   await page.getByRole('button', { name: /Margem desejada/ }).click()
   await page.getByLabel('Margem (%)', { exact: true }).fill('100')
-  await expect(page.getByRole('alert')).toContainText('Não foi possível calcular')
+  await expect(page.getByRole('alert')).toContainText('A margem deve ser menor que 100%')
   await page.getByLabel('Margem (%)', { exact: true }).fill('30')
   await expect(page.locator('.metric-value').filter({ hasText: 'R$ 142,86' })).toBeVisible()
   await page.getByLabel('Regra padrão').check()

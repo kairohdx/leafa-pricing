@@ -6,10 +6,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.core.dependencies import get_tenant_record, tenant_statement
+from app.core.tenant_write import lock_company
+from app.core.data_dependencies import impact_snapshot
+from app.core.data_dependencies import active_product_summary, dependency_conflict
 from app.db.pagination import paginate
 from app.db.types import utc_now
 from app.modules.audit.models import AuditEvent
-from app.modules.materials.service import editable
 from app.modules.production.models import ProductProductionStage, ProductionStage
 from app.modules.production.schemas import ProductionStageRead
 from app.modules.products.models import Product
@@ -19,8 +21,9 @@ def product(db, auth, product_id):
     return get_tenant_record(db, Product, product_id, auth)
 
 
-def list_stages(db, auth, params, search=None):
-    statement = tenant_statement(ProductionStage, auth)
+def list_stages(db, auth, params, search=None, archived=False):
+    statement = tenant_statement(ProductionStage, auth).where(
+        ProductionStage.archived_at.is_not(None) if archived else ProductionStage.archived_at.is_(None))
     if search:
         statement = statement.where(ProductionStage.name.icontains(search, autoescape=True))
     return paginate(db, statement, params, ProductionStageRead, order_by=(ProductionStage.name.asc(), ProductionStage.id.asc()))
@@ -40,6 +43,7 @@ def audit(db, auth, entity_type, entity_id, action, changes, request_id):
 
 
 def create_stage(db, auth, data, request_id):
+    lock_company(db, auth.company_id)
     record = ProductionStage(**data.model_dump(), company_id=auth.company_id)
     db.add(record)
     db.flush()
@@ -50,9 +54,17 @@ def create_stage(db, auth, data, request_id):
 
 
 def edit_stage(db, auth, stage_id, data, request_id):
+    lock_company(db, auth.company_id)
     record = get_tenant_record(db, ProductionStage, stage_id, auth)
+    values = data.model_dump(exclude_unset=True, exclude={"expected_impact_revision"})
+    if "cost_per_unit" in values:
+        total, _, revision = impact_snapshot(db, auth.company_id, "production_stage", record.id)
+        if total and data.expected_impact_revision is None:
+            raise HTTPException(409, "Confira os produtos afetados antes de salvar a alteração da etapa.")
+        if data.expected_impact_revision is not None and revision != data.expected_impact_revision:
+            raise HTTPException(409, "Os produtos relacionados mudaram desde a conferência. Confira o impacto atualizado antes de salvar.")
     changes = {}
-    for field, value in data.model_dump(exclude_unset=True).items():
+    for field, value in values.items():
         before = getattr(record, field)
         if before != value:
             changes[field] = {"before": str(before) if isinstance(before, Decimal) else before,
@@ -66,6 +78,7 @@ def edit_stage(db, auth, stage_id, data, request_id):
 
 
 def delete_stage(db, auth, stage_id, request_id):
+    lock_company(db, auth.company_id)
     record = get_tenant_record(db, ProductionStage, stage_id, auth)
     linked = db.scalar(select(ProductProductionStage.id).where(
         ProductProductionStage.company_id == auth.company_id,
@@ -83,9 +96,11 @@ def delete_stage(db, auth, stage_id, request_id):
 
 
 def link_stage(db, auth, product_id, stage_id, quantity, request_id):
+    lock_company(db, auth.company_id)
     record_product = product(db, auth, product_id)
-    editable(record_product)
     stage = get_tenant_record(db, ProductionStage, stage_id, auth)
+    if stage.archived_at is not None:
+        raise HTTPException(409, "Restaure a etapa antes de vinculá-la a um produto.")
     link = ProductProductionStage(company_id=auth.company_id, product_id=record_product.id,
                                   production_stage_id=stage.id, quantity=quantity)
     db.add(link)
@@ -105,8 +120,8 @@ def link_stage(db, auth, product_id, stage_id, quantity, request_id):
 
 
 def unlink_stage(db, auth, product_id, link_id, request_id):
+    lock_company(db, auth.company_id)
     record_product = product(db, auth, product_id)
-    editable(record_product)
     link = db.scalar(tenant_statement(ProductProductionStage, auth).where(
         ProductProductionStage.id == link_id,
         ProductProductionStage.product_id == record_product.id).options(selectinload(ProductProductionStage.stage)))
@@ -118,3 +133,20 @@ def unlink_stage(db, auth, product_id, link_id, request_id):
     db.delete(link)
     record_product.updated_at = utc_now()
     db.commit()
+
+
+def archive_stage(db, auth, stage_id, archived, request_id):
+    lock_company(db, auth.company_id)
+    record = get_tenant_record(db, ProductionStage, stage_id, auth)
+    if (record.archived_at is not None) == archived:
+        return record
+    if archived:
+        total, dependents = active_product_summary(db, auth.company_id, "production_stage", record.id)
+        if total:
+            raise HTTPException(409, dependency_conflict("production_stage", record.id, record.name, total, dependents))
+    record.archived_at = utc_now() if archived else None
+    audit(db, auth, "production_stage", record.id, "archive" if archived else "restore",
+          {"archived": archived}, request_id)
+    db.commit()
+    db.refresh(record)
+    return record

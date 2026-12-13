@@ -20,8 +20,8 @@ Pagination = Annotated[PaginationParams, Depends()]
 
 @router.get("/production-stages", response_model=Page[ProductionStageRead])
 def list_stages(db: Database, auth: CurrentAuth, params: Pagination,
-                search: Annotated[str | None, Query(max_length=180)] = None):
-    return service.list_stages(db, auth, params, search)
+                search: Annotated[str | None, Query(max_length=180)] = None, archived: bool = False):
+    return service.list_stages(db, auth, params, search, archived)
 
 
 @router.post("/production-stages", response_model=ProductionStageRead, status_code=201)
@@ -44,6 +44,16 @@ def edit_stage(stage_id: UUID, data: ProductionStageUpdate, request: Request,
 def delete_stage(stage_id: UUID, request: Request, db: Database, auth: AdminAuth):
     service.delete_stage(db, auth, stage_id, request.state.request_id)
     return Response(status_code=204)
+
+
+@router.post("/production-stages/{stage_id}/archive", response_model=ProductionStageRead)
+def archive_stage(stage_id: UUID, request: Request, db: Database, auth: AdminAuth):
+    return service.archive_stage(db, auth, stage_id, True, request.state.request_id)
+
+
+@router.post("/production-stages/{stage_id}/restore", response_model=ProductionStageRead)
+def restore_stage(stage_id: UUID, request: Request, db: Database, auth: AdminAuth):
+    return service.archive_stage(db, auth, stage_id, False, request.state.request_id)
 
 
 @router.get("/products/{product_id}/production-stages", response_model=list[ProductProductionStageRead])

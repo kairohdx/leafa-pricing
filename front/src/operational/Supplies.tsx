@@ -1,27 +1,18 @@
 import { useState, type FormEvent } from 'react'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { Archive, Pencil, Plus } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
+import { MoneyValue } from '../components/MoneyValue'
 import { useFormAction } from '../api/hooks'
 import type { Unit } from '../pages/catalog/types'
 import { UnitField, useList, useUnits, type OperationalMaterial, type OperationalStage } from './catalog'
 import { usePreferences } from './preferences'
 import { Button, CurrencyInput, Dialog, Drawer, LayerCancel, Pager, QuantityInput, SearchInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery } from './ui'
+import { ImpactConfirm, type ImpactSnapshot } from './ImpactConfirm'
 
 const quantityOptions = { scale: 6, max: '9223372036854.775807', allowZero: false }
 const moneyOptions = { scale: 2, max: '92233720368547758.07' }
 type DrawerProps<T> = { item?: T; adding?: boolean; onClose: () => void; onSaved: (value: T) => void }
-
-function SharedCostConfirm({ kind, count, before, after, busy, onCancel, onConfirm }: {
-  kind: string; count?: number; before: string; after: string; busy: boolean; onCancel: () => void; onConfirm: () => void
-}) {
-  return <Dialog title={'Atualizar custo ' + kind} onClose={onCancel} busy={busy}>
-    <dl className="op-metrics"><div><dt>Valor anterior</dt><dd>{before}</dd></div><div><dt>Novo valor</dt><dd>{after}</dd></div></dl>
-    <p>{count == null ? 'Esta alteração pode afetar produtos vinculados.' : 'Esta alteração afeta ' + count + (count === 1 ? ' produto.' : ' produtos.')}</p>
-    <p>Os preços calculados serão atualizados automaticamente no Leafa. Os anúncios nas suas lojas não serão alterados.</p>
-    <div className="op-actions op-actions-end"><Button onClick={onCancel} disabled={busy}>Cancelar</Button>
-      <Button tone="primary" onClick={onConfirm} disabled={busy}>{busy ? 'Salvando...' : 'Atualizar custo'}</Button></div>
-  </Dialog>
-}
 
 export function MaterialDrawer({ item, adding, onClose, onSaved, units }: DrawerProps<OperationalMaterial> & { units: Unit[] }) {
   const { api } = useAuth()
@@ -32,6 +23,9 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
   })
   const [draft, setDraft] = useState(initial)
   const [confirm, setConfirm] = useState(false)
+  const [impact, setImpact] = useState<ImpactSnapshot>()
+  const [impactError, setImpactError] = useState('')
+  const [impactLoading, setImpactLoading] = useState(false)
   const [manualPreview, setManualPreview] = useState<string>()
   const [invalidName, setInvalidName] = useState(false)
   const form = useFormAction()
@@ -46,28 +40,36 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
   const costChange = item && (validCost == null || !sameDecimal(item.purchase_cost, validCost)
     || validQuantity == null || !sameDecimal(item.purchase_quantity, validQuantity)
     || item.purchase_unit_code !== draft.purchase_unit_code)
-  const newCost = !stale && quote.current ? quote.data?.unit_cost : undefined
-  async function save() {
-    setConfirm(false)
+  async function save(revision?: string) {
     if (!draft.name.trim() || !previewBody) return
-    await form.run(async () => {
+    return form.run(async () => {
       const path = '/materials' + (item ? '/' + item.id : '')
       onSaved(await api<OperationalMaterial>(path, { method: item ? 'PATCH' : 'POST',
-        body: JSON.stringify({ name: draft.name.trim(), ...JSON.parse(previewBody) }) }))
+        body: JSON.stringify({ name: draft.name.trim(), ...JSON.parse(previewBody), ...(revision ? { expected_impact_revision: revision } : {}) }) }))
     }, { conflict: 'O material foi alterado ou desativado. Confira os dados antes de tentar novamente.' })
   }
   async function submit(event: FormEvent) {
     event.preventDefault()
     setInvalidName(!draft.name.trim())
     if (!draft.name.trim() || !previewBody) return
-    if (costChange && item.product_count !== 0) {
-      setManualPreview(previewBody)
-      setConfirm(true)
+    if (costChange) {
+      setImpactLoading(true)
+      try {
+        const snapshot = await api<ImpactSnapshot>(`/dependencies/impact/material/${item.id}`)
+        setManualPreview(previewBody)
+        if (snapshot.total > 0) { setImpact(snapshot); setConfirm(true) }
+        else await save(snapshot.revision)
+      } catch { setImpactError('Não foi possível consultar os produtos afetados. Tente novamente.') }
+      finally { setImpactLoading(false) }
     } else await save()
   }
   return <Drawer title={item ? 'Editar material' : 'Novo material'} onClose={onClose} busy={form.busy}
     dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
+    {confirm && impact ? <ImpactConfirm snapshot={impact} subject="A alteração do custo do material" busy={form.busy}
+      onCancel={() => { setConfirm(false); setImpact(undefined) }}
+      onConfirm={() => { void save(impact.revision).then(saved => { if (saved) { setConfirm(false); setImpact(undefined) } }) }} /> : <>
     <form className="op-form" noValidate onSubmit={submit}>
+      <fieldset disabled={form.busy || impactLoading}>
       {adding && <p>O material ficará disponível para outros produtos também.</p>}
       <TextInput label="Nome do material" required maxLength={180} value={draft.name}
         onChange={name => { setInvalidName(false); setDraft({ ...draft, name }) }}
@@ -84,7 +86,7 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
         error={form.fields.purchase_unit_code} />
       <p className="op-purchase-summary" role="status" aria-live="polite">
         {validCost != null && validQuantity != null && draft.purchase_unit_code
-          ? <>Você paga <strong className="op-money-value">{money(validCost)}</strong> por {decimal(validQuantity)} {draft.purchase_unit_code}.</>
+          ? <>Você paga <strong className="op-money-value"><MoneyValue>{money(validCost)}</MoneyValue></strong> por {decimal(validQuantity)} {draft.purchase_unit_code}.</>
           : <span className="op-muted">Informe valor, quantidade e unidade para visualizar a relação.</span>}
       </p>
       <div className="op-notice" aria-busy={Boolean(quote.loading || quote.stale || stale)}><strong>Custo por unidade</strong>
@@ -97,16 +99,16 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
         </div>
       </div>
       <Status error={form.error} />
+      <Status error={impactError} />
+      <Status loading={impactLoading} loadingMessage="Consultando produtos afetados..." />
       <div className="op-actions op-actions-end"><LayerCancel disabled={form.busy} />
-        <Button tone="primary" type="submit" disabled={form.busy || !units.length}>
+        <Button tone="primary" type="submit" disabled={form.busy || impactLoading || !units.length}>
           {form.busy ? 'Salvando...' : adding ? 'Salvar e adicionar' : item ? 'Salvar alterações' : 'Salvar material'}
         </Button>
       </div>
+      </fieldset>
     </form>
-    {confirm && item && <SharedCostConfirm kind="do material" count={item.product_count}
-      before={newCost != null && item.unit_cost != null ? unitMoney(item.unit_cost) : money(item.purchase_cost) + ' por ' + decimal(item.purchase_quantity) + ' ' + item.purchase_unit_code}
-      after={newCost != null && item.unit_cost != null ? unitMoney(newCost) : money(draft.purchase_cost) + ' por ' + decimal(draft.purchase_quantity) + ' ' + draft.purchase_unit_code}
-      busy={form.busy} onCancel={() => setConfirm(false)} onConfirm={() => void save()} />}
+    </>}
   </Drawer>
 }
 
@@ -115,27 +117,41 @@ export function StageDrawer({ item, adding, onClose, onSaved }: DrawerProps<Oper
   const [initial] = useState({ name: item?.name ?? '', cost_per_unit: item?.cost_per_unit ?? '', description: item?.description ?? '' })
   const [draft, setDraft] = useState(initial)
   const [confirm, setConfirm] = useState(false)
+  const [impact, setImpact] = useState<ImpactSnapshot>()
+  const [impactError, setImpactError] = useState('')
+  const [impactLoading, setImpactLoading] = useState(false)
   const [invalidName, setInvalidName] = useState(false)
   const form = useFormAction()
   const cost = canonicalDecimal(draft.cost_per_unit, moneyOptions)
-  async function save() {
-    setConfirm(false)
+  async function save(revision?: string) {
     if (!draft.name.trim() || cost == null) return
-    await form.run(async () => {
+    return form.run(async () => {
       onSaved(await api<OperationalStage>('/production-stages' + (item ? '/' + item.id : ''), { method: item ? 'PATCH' : 'POST',
-        body: JSON.stringify({ name: draft.name.trim(), cost_per_unit: cost, description: draft.description.trim() || null }) }))
+        body: JSON.stringify({ name: draft.name.trim(), cost_per_unit: cost, description: draft.description.trim() || null,
+          ...(revision ? { expected_impact_revision: revision } : {}) }) }))
     }, { conflict: 'Já existe uma etapa com esse nome.' })
   }
   async function submit(event: FormEvent) {
     event.preventDefault()
     setInvalidName(!draft.name.trim())
     if (!draft.name.trim() || cost == null) return
-    if (item && item.product_count !== 0 && !sameDecimal(item.cost_per_unit, cost)) setConfirm(true)
-    else await save()
+    if (item && !sameDecimal(item.cost_per_unit, cost)) {
+      setImpactLoading(true)
+      try {
+        const snapshot = await api<ImpactSnapshot>(`/dependencies/impact/production_stage/${item.id}`)
+        if (snapshot.total > 0) { setImpact(snapshot); setConfirm(true) }
+        else await save(snapshot.revision)
+      } catch { setImpactError('Não foi possível consultar os produtos afetados. Tente novamente.') }
+      finally { setImpactLoading(false) }
+    } else await save()
   }
   return <Drawer title={item ? 'Editar etapa de produção' : 'Nova etapa de produção'} onClose={onClose} busy={form.busy}
     dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
+    {confirm && impact ? <ImpactConfirm snapshot={impact} subject="A alteração do custo da etapa" busy={form.busy}
+      onCancel={() => { setConfirm(false); setImpact(undefined) }}
+      onConfirm={() => { void save(impact.revision).then(saved => { if (saved) { setConfirm(false); setImpact(undefined) } }) }} /> : <>
     <form className="op-form" noValidate onSubmit={submit}>
+      <fieldset disabled={form.busy || impactLoading}>
       {adding && <p>A etapa ficará disponível para outros produtos também.</p>}
       <TextInput label="Nome da etapa" value={draft.name} required maxLength={180} onChange={name => {
         setInvalidName(false)
@@ -146,14 +162,16 @@ export function StageDrawer({ item, adding, onClose, onSaved }: DrawerProps<Oper
       <TextArea label="Descrição (opcional)" value={draft.description}
         onChange={description => setDraft({ ...draft, description })} error={form.fields.description} />
       <Status error={form.error} />
+      <Status error={impactError} />
+      <Status loading={impactLoading} loadingMessage="Consultando produtos afetados..." />
       <div className="op-actions op-actions-end"><LayerCancel disabled={form.busy} />
-        <Button tone="primary" type="submit" disabled={form.busy}>
+        <Button tone="primary" type="submit" disabled={form.busy || impactLoading}>
           {form.busy ? 'Salvando...' : adding ? 'Salvar e adicionar' : item ? 'Salvar alterações' : 'Salvar etapa'}
         </Button>
       </div>
+      </fieldset>
     </form>
-    {confirm && item && <SharedCostConfirm kind="de produção" count={item.product_count} before={money(item.cost_per_unit)} after={money(draft.cost_per_unit)}
-      onCancel={() => setConfirm(false)} onConfirm={() => void save()} busy={form.busy} />}
+    </>}
   </Drawer>
 }
 
@@ -165,12 +183,14 @@ function sameDecimal(a: string, b: string) {
 function unitMoney(value: string | undefined) {
   if (value == null) return money(null)
   const amount = decimal(value)
-  if (/^0,00\d*[1-9]\d*$/.test(amount)) return 'R$ ' + amount
+  if (/^0,00\d*[1-9]\d*$/.test(amount)) return 'R$\u00a0' + amount
   return money(value)
 }
 
 export function Supplies() {
-  const [tab, setTab] = useState<'material' | 'production'>('material')
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'production' ? 'production' : 'material'
+  const setTab = (value: 'material' | 'production') => { const next = new URLSearchParams(params); next.set('tab', value); setParams(next) }
   return <>
     <header className="op-heading"><div><h1>Insumos</h1><p>Acompanhe e atualize os custos dos materiais e da produção.</p></div></header>
     <div className="op-tabs" aria-label="Tipo de insumo">
@@ -182,70 +202,128 @@ export function Supplies() {
 }
 
 function Materials() {
-  const { identity } = useAuth()
+  const { identity, api } = useAuth()
+  const location = useLocation()
+  const [params, setParams] = useSearchParams()
   const admin = identity?.user.role === 'admin'
-  const list = useList<OperationalMaterial>('/operational/materials')
+  const archived = params.get('archived') === 'true'
+  const list = useList<OperationalMaterial>('/operational/materials?archived=' + archived, params.get('search') || '', Math.max(1, Number(params.get('page')) || 1))
   const units = useUnits()
   const [drawer, setDrawer] = useState<OperationalMaterial | 'new' | null>(null)
+  const [action, setAction] = useState<{ item: OperationalMaterial; archive: boolean; impact?: ImpactSnapshot; loading?: boolean; error?: string }>()
   const [message, setMessage] = useState('')
+  const form = useFormAction()
+  async function requestArchive(item: OperationalMaterial, archive: boolean) {
+    setAction({ item, archive, loading: archive })
+    if (!archive) return
+    try {
+      const impact = await api<ImpactSnapshot>(`/dependencies/impact/material/${item.id}`)
+      setAction({ item, archive, impact })
+    } catch {
+      setAction({ item, archive, loading: false, error: 'Não foi possível consultar os produtos afetados. Tente novamente.' })
+    }
+  }
+  function showList(value: boolean) { const next = new URLSearchParams(params); next.set('archived', String(value)); next.delete('page'); setParams(next) }
+  function searchList(event: FormEvent) {
+    list.onSubmit(event)
+    const next = new URLSearchParams(params); if (list.input.trim()) next.set('search', list.input.trim()); else next.delete('search'); next.delete('page'); setParams(next)
+  }
   return <div className="op-stack">
     <div className="op-list-heading"><h2>Materiais</h2>{admin && <Button tone="primary" onClick={() => setDrawer('new')}><Plus size={16} />Cadastrar material</Button>}</div>
-    <form className="op-search" onSubmit={list.onSubmit}><SearchInput label="Buscar materiais" value={list.input} onChange={list.setInput} /><Button type="submit">Buscar</Button></form>
+    <form className="op-search" onSubmit={searchList}><SearchInput label="Buscar materiais" value={list.input} onChange={list.setInput} /><Button type="submit">Buscar</Button></form>
+    <div className="op-tabs" aria-label="Visualização dos materiais"><button type="button" aria-pressed={!archived} onClick={() => showList(false)}>Ativos</button><button type="button" aria-pressed={archived} onClick={() => showList(true)}>Arquivados</button></div>
     <Status loading={Boolean(list.loading && !list.stale)} error={list.error} retry={list.reload} stale={list.stale}
       staleMessage="A lista anterior permanece visível enquanto os materiais são atualizados." message={list.loading ? 'Carregando materiais...' : undefined} />
     {message && <Status message={message} />}
     {list.data && <>{list.data.items.length ? <div className="op-table-wrap"><table className="op-table"><thead><tr>
       <th scope="col">Material</th><th scope="col">Valor da compra</th><th scope="col">Quantidade comprada</th>
-      <th scope="col">Custo por unidade</th><th scope="col">Produtos</th>{admin && <th scope="col">Ação</th>}
+      <th scope="col">Custo por unidade</th><th scope="col">Produtos ativos</th>{admin && <th scope="col">Ações</th>}
     </tr></thead><tbody>{list.data.items.map(item => <tr key={item.id}>
-      <th scope="row">{item.name}</th><td className="op-amount">{money(item.purchase_cost)}</td>
-      <td>{decimal(item.purchase_quantity)} {item.purchase_unit_code}</td><td className="op-amount">{unitMoney(item.unit_cost)}</td>
-      <td>{item.product_count ?? 'Indisponível'}</td>{admin && <td><Button className="op-table-action" onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}><Pencil size={14} aria-hidden="true" />Editar</Button></td>}
+      <th scope="row">{item.name}</th><td className="op-amount"><MoneyValue>{money(item.purchase_cost)}</MoneyValue></td>
+      <td>{decimal(item.purchase_quantity)} {item.purchase_unit_code}</td><td className="op-amount"><MoneyValue>{unitMoney(item.unit_cost)}</MoneyValue></td>
+      <td>{item.product_count ? <Link to={'/operacao/dependencias/material/' + item.id + location.search} state={{ returnTo: location.pathname + location.search }}>{item.product_count}</Link> : item.product_count ?? 'Indisponível'}</td>{admin && <td><div className="op-actions"><Button className="op-table-action" onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}><Pencil size={14} aria-hidden="true" />Editar</Button><Button className="op-table-action" tone={archived ? 'primary' : 'danger'} onClick={() => void requestArchive(item, !archived)} aria-label={(archived ? 'Restaurar ' : 'Arquivar ') + item.name}><Archive size={14} aria-hidden="true" />{archived ? 'Restaurar' : 'Arquivar'}</Button></div></td>}
     </tr>)}</tbody></table></div> : <p className="op-panel">{list.stale ? 'Atualizando a lista de materiais...'
-      : list.search ? 'Não encontramos materiais com esse nome.' : 'Cadastre seu primeiro material para começar.'}</p>}
-      <Pager page={list.data} onChange={list.onChange} /></>}
+      : list.search ? 'Nenhum material encontrado para esta busca.' : archived ? 'Nenhum material arquivado.' : 'Cadastre seu primeiro material para começar.'}</p>}
+      <Pager page={list.data} onChange={page => { list.onChange(page); const next = new URLSearchParams(params); next.set('page', String(page)); setParams(next) }} /></>}
     {drawer && <><Status loading={units.loading} error={units.error} retry={units.reload} message={units.loading ? 'Carregando unidades...' : undefined} />
       {units.data && <MaterialDrawer item={drawer === 'new' ? undefined : drawer} units={units.data}
         onClose={() => setDrawer(null)} onSaved={() => { setMessage(drawer === 'new' ? 'Material cadastrado.' : 'Alterações salvas.'); setDrawer(null); list.reload() }} />}</>}
+    {action && <Dialog title={action.archive ? 'Arquivar material' : 'Restaurar material'} onClose={() => setAction(undefined)} busy={form.busy || Boolean(action.loading)}>
+      {action.loading ? <Status loading loadingMessage="Consultando produtos ativos relacionados..." /> : action.impact?.total ? <DependencyNotice snapshot={action.impact} subject={`Não é possível arquivar ${action.item.name}`} /> : <><p>Deseja {action.archive ? 'arquivar' : 'restaurar'} {action.item.name}?</p><p className="op-muted">O histórico será preservado.</p></>}
+      <Status error={action.error || form.error} />
+      <div className="op-actions op-actions-end"><Button disabled={form.busy || Boolean(action.loading)} onClick={() => setAction(undefined)}>Cancelar</Button>
+        {(!action.loading && !action.error && !action.impact?.total) && <Button tone={action.archive ? 'danger' : 'primary'} disabled={form.busy} onClick={() => void form.run(async () => {
+          await api(`/materials/${action.item.id}/${action.archive ? 'archive' : 'restore'}`, { method: 'POST' })
+          setAction(undefined); setMessage(action.archive ? 'Material arquivado.' : 'Material restaurado.')
+          showList(action.archive); list.reload()
+        })}>{action.archive ? 'Arquivar' : 'Restaurar'}</Button>}
+      </div>
+    </Dialog>}
   </div>
+}
+
+function DependencyNotice({ snapshot, subject }: { snapshot: ImpactSnapshot; subject: string }) {
+  return <section className="op-dependency-notice" aria-live="polite">
+    <p>{subject}. {snapshot.total} {snapshot.total === 1 ? 'produto ativo está vinculado' : 'produtos ativos estão vinculados'}.</p>
+    <ul>{snapshot.items.slice(0, 3).map(item => <li key={item.id}>{item.name}</li>)}</ul>
+    {snapshot.total > 3 && snapshot.entity_type && snapshot.entity_id && <Link to={`/operacao/dependencias/${snapshot.entity_type}/${snapshot.entity_id}`}>Consultar todos os produtos relacionados</Link>}
+    <p className="op-muted">Edite ou arquive os produtos relacionados antes de arquivar este cadastro.</p>
+  </section>
 }
 
 function Stages() {
   const { identity, api } = useAuth()
+  const location = useLocation()
+  const [params, setParams] = useSearchParams()
   const admin = identity?.user.role === 'admin'
-  const list = useList<OperationalStage>('/operational/production-stages')
+  const archived = params.get('archived') === 'true'
+  const list = useList<OperationalStage>('/operational/production-stages?archived=' + archived, params.get('search') || '', Math.max(1, Number(params.get('page')) || 1))
   const [drawer, setDrawer] = useState<OperationalStage | 'new' | null>(null)
-  const [remove, setRemove] = useState<OperationalStage | null>(null)
+  const [action, setAction] = useState<{ item: OperationalStage; archive: boolean; impact?: ImpactSnapshot; loading?: boolean; error?: string }>()
   const [message, setMessage] = useState('')
   const form = useFormAction()
+  function showList(value: boolean) { const next = new URLSearchParams(params); next.set('archived', String(value)); next.delete('page'); setParams(next) }
+  function searchList(event: FormEvent) {
+    list.onSubmit(event)
+    const next = new URLSearchParams(params); if (list.input.trim()) next.set('search', list.input.trim()); else next.delete('search'); next.delete('page'); setParams(next)
+  }
+  async function requestAction(item: OperationalStage, archive: boolean) {
+    setAction({ item, archive, loading: archive })
+    if (!archive) return
+    try { setAction({ item, archive, impact: await api<ImpactSnapshot>(`/dependencies/impact/production_stage/${item.id}`) }) }
+    catch { setAction({ item, archive, error: 'Não foi possível consultar os produtos afetados.' }) }
+  }
   return <div className="op-stack">
     <div className="op-list-heading"><h2>Etapas de produção</h2>{admin && <Button tone="primary" onClick={() => setDrawer('new')}><Plus size={16} />Cadastrar etapa de produção</Button>}</div>
-    <form className="op-search" onSubmit={list.onSubmit}><SearchInput label="Buscar etapas" value={list.input} onChange={list.setInput} /><Button type="submit">Buscar</Button></form>
+    <form className="op-search" onSubmit={searchList}><SearchInput label="Buscar etapas" value={list.input} onChange={list.setInput} /><Button type="submit">Buscar</Button></form>
+    <div className="op-tabs" aria-label="Visualização das etapas"><button type="button" aria-pressed={!archived} onClick={() => showList(false)}>Ativas</button><button type="button" aria-pressed={archived} onClick={() => showList(true)}>Arquivadas</button></div>
     <Status loading={Boolean(list.loading && !list.stale)} error={list.error} retry={list.reload} stale={list.stale}
       staleMessage="A lista anterior permanece visível enquanto as etapas são atualizadas." message={list.loading ? 'Carregando etapas...' : undefined} />
     {message && <Status message={message} />}
     {list.data && <>{list.data.items.length ? <div className="op-table-wrap"><table className="op-table"><thead><tr>
       <th scope="col">Etapa</th><th scope="col">Custo por unidade</th><th scope="col">Produtos</th>{admin && <th scope="col">Ações</th>}
     </tr></thead><tbody>{list.data.items.map(item => <tr key={item.id}>
-      <th scope="row">{item.name}</th><td className="op-amount">{money(item.cost_per_unit)}</td>
-      <td>{item.product_count ?? 'Indisponível'}</td>{admin && <td><div className="op-actions">
+      <th scope="row">{item.name}</th><td className="op-amount"><MoneyValue>{money(item.cost_per_unit)}</MoneyValue></td>
+      <td>{item.product_count ? <Link to={'/operacao/dependencias/production_stage/' + item.id + location.search} state={{ returnTo: location.pathname + location.search }}>{item.product_count}</Link> : item.product_count ?? 'Indisponível'}</td>{admin && <td><div className="op-actions">
         <Button className="op-table-action" onClick={() => setDrawer(item)} aria-label={'Editar ' + item.name}><Pencil size={14} aria-hidden="true" />Editar</Button>
-        <Button className="op-table-action" tone="danger" onClick={() => setRemove(item)} aria-label={'Excluir ' + item.name}><Trash2 size={14} aria-hidden="true" />Excluir</Button>
+        <Button className="op-table-action" tone={item.archived_at ? 'primary' : 'danger'} onClick={() => void requestAction(item, !item.archived_at)} aria-label={(item.archived_at ? 'Restaurar ' : 'Arquivar ') + item.name}>{item.archived_at ? 'Restaurar' : 'Arquivar'}</Button>
       </div></td>}
     </tr>)}</tbody></table></div> : <p className="op-panel">{list.stale ? 'Atualizando a lista de etapas...'
-      : list.search ? 'Não encontramos etapas com esse nome.' : 'Cadastre sua primeira etapa de produção.'}</p>}
-      <Pager page={list.data} onChange={list.onChange} /></>}
+      : list.search ? 'Nenhuma etapa encontrada para esta busca.' : archived ? 'Nenhuma etapa de produção arquivada.' : 'Cadastre sua primeira etapa de produção.'}</p>}
+      <Pager page={list.data} onChange={page => { list.onChange(page); const next = new URLSearchParams(params); next.set('page', String(page)); setParams(next) }} /></>}
     {drawer && <StageDrawer item={drawer === 'new' ? undefined : drawer}
       onClose={() => setDrawer(null)} onSaved={() => { setMessage(drawer === 'new' ? 'Etapa cadastrada.' : 'Alterações salvas.'); setDrawer(null); list.reload() }} />}
-    {remove && <Dialog title="Excluir etapa de produção" onClose={() => setRemove(null)} busy={form.busy}>
-      {remove.product_count ? <p>Este item está sendo utilizado por outros produtos e não pode ser excluído.</p>
-        : <p>Deseja excluir a etapa {remove.name}?</p>}
+    {action && <Dialog title={action.archive ? 'Arquivar etapa de produção' : 'Restaurar etapa de produção'} onClose={() => setAction(undefined)} busy={form.busy || Boolean(action.loading)}>
+      {action.loading ? <Status loading loadingMessage="Consultando produtos ativos relacionados..." />
+        : action.error ? <Status error={action.error} />
+          : action.impact?.total ? <DependencyNotice snapshot={action.impact} subject={`Não é possível arquivar ${action.item.name}`} />
+            : <><p>Deseja {action.archive ? 'arquivar' : 'restaurar'} a etapa {action.item.name}?</p><p className="op-muted">O histórico será preservado.</p></>}
       <Status error={form.error} />
-      <div className="op-actions op-actions-end"><Button onClick={() => setRemove(null)} disabled={form.busy}>Cancelar</Button>
-        {!remove.product_count && <Button tone="danger" disabled={form.busy} onClick={() => void form.run(async () => {
-          await api('/production-stages/' + remove.id, { method: 'DELETE' })
-          setRemove(null); setMessage('Etapa excluída.'); list.reload()
-        }, { conflict: 'Este item está sendo utilizado por outros produtos e não pode ser excluído.' })}>Excluir</Button>}
+      <div className="op-actions op-actions-end"><Button onClick={() => setAction(undefined)} disabled={form.busy || Boolean(action.loading)}>Cancelar</Button>
+        {!action.loading && !action.error && !action.impact?.total && <Button tone={action.archive ? 'danger' : 'primary'} disabled={form.busy} onClick={() => void form.run(async () => {
+          await api('/production-stages/' + action.item.id + (action.archive ? '/archive' : '/restore'), { method: 'POST' })
+          setAction(undefined); setMessage(action.archive ? 'Etapa arquivada.' : 'Etapa restaurada.'); showList(action.archive); list.reload()
+        })}>{action.archive ? 'Arquivar' : 'Restaurar'}</Button>}
       </div>
     </Dialog>}
   </div>

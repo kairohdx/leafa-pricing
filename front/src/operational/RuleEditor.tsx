@@ -14,6 +14,7 @@ import {
 import type { Rule, RuleConfiguration, StrategyKey } from '../pages/trading/types'
 import { operationalStrategies, roundingDescription, strategyDescription, strategyExample, strategyFieldLabel } from './strategies'
 import { Button, CurrencyInput, Drawer, LayerCancel, PercentageInput, QuantityInput, SelectInput, Status, TextArea, TextInput } from './ui'
+import { ImpactConfirm, type ImpactSnapshot } from './ImpactConfirm'
 
 export type RuleDraft = RuleConfiguration
 export type { Rule }
@@ -80,28 +81,48 @@ export function RuleDrawer({ item, onClose, onSaved, adding }: { item?: Rule; on
   const [draft, setDraft] = useState(initial)
   const form = useFormAction()
   const [invalid, setInvalid] = useState<Record<string, string>>({})
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    const errors = configurationErrors(draft.configuration)
-    if (!draft.name.trim()) errors.name = 'Informe o nome da regra.'
-    setInvalid(errors)
-    if (Object.keys(errors).length) return
-    await form.run(async () => {
+  const [impact, setImpact] = useState<ImpactSnapshot>()
+  const [impactBusy, setImpactBusy] = useState(false)
+  async function persist(expectedImpactRevision?: string) {
+    return form.run(async () => {
       const body = {
         name: draft.name.trim(),
         description: draft.description.trim() || null,
         is_default: draft.is_default,
         strategy_key: draft.configuration.strategy_key,
         parameters: draft.configuration.parameters,
-        ...(item ? { expected_version: item.version } : {}) }
+        ...(item ? { expected_version: item.version } : {}),
+        ...(expectedImpactRevision ? { expected_impact_revision: expectedImpactRevision } : {}) }
       onSaved(await api<Rule>('/pricing-rules' + (item ? '/' + item.id : ''),
         { method: item ? 'PATCH' : 'POST', body: JSON.stringify(body) }))
     }, { conflict: 'Esta regra foi alterada em outra sessão. Reabra a regra para editar a versão atual.' })
   }
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    const errors = configurationErrors(draft.configuration)
+    if (!draft.name.trim()) errors.name = 'Informe o nome da regra.'
+    setInvalid(errors)
+    if (Object.keys(errors).length) return
+    const operationalChanged = item && (item.strategy_key !== draft.configuration.strategy_key
+      || JSON.stringify(item.parameters) !== JSON.stringify(draft.configuration.parameters))
+    if (operationalChanged) {
+      setImpactBusy(true)
+      try {
+        const snapshot = await api<ImpactSnapshot>(`/dependencies/impact/pricing_rule/${item.id}`)
+        if (snapshot.total > 0) setImpact(snapshot)
+        else await persist(snapshot.revision)
+      }
+      catch { setInvalid({ impact: 'Não foi possível consultar os produtos afetados. Tente novamente.' }) }
+      finally { setImpactBusy(false) }
+      return
+    }
+    await persist()
+  }
   const errors = { ...form.fields, ...invalid }
   return <Drawer title={item ? 'Editar regra de preço' : 'Nova regra de preço'} onClose={onClose} busy={form.busy}
     dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
-    <form className="op-form" onSubmit={submit}>
+    <form className="op-form" hidden={Boolean(impact && item)} onSubmit={submit}>
+      <fieldset disabled={form.busy || impactBusy}>
       {adding && <p className="op-muted">A regra ficará disponível para outros produtos também.</p>}
       <TextInput label="Nome da regra" required maxLength={180} value={draft.name}
         onChange={name => setDraft({ ...draft, name })} error={errors.name} />
@@ -111,9 +132,13 @@ export function RuleDrawer({ item, onClose, onSaved, adding }: { item?: Rule; on
       {!adding && <label><input type="checkbox" checked={draft.is_default}
         onChange={event => setDraft({ ...draft, is_default: event.target.checked })} /> Regra padrão</label>}
       <Status error={form.error} />
-      <div className="op-actions op-actions-end"><LayerCancel disabled={form.busy} /><Button tone="primary" type="submit" disabled={form.busy}>
+      <Status error={invalid.impact} loading={impactBusy} loadingMessage="Consultando produtos afetados..." />
+      <div className="op-actions op-actions-end"><LayerCancel disabled={form.busy || impactBusy} /><Button tone="primary" type="submit" disabled={form.busy || impactBusy}>
         {form.busy ? 'Salvando...' : adding ? 'Salvar e selecionar' : item ? 'Salvar alterações' : 'Salvar regra'}
       </Button></div>
+      </fieldset>
     </form>
+    {impact && item && <ImpactConfirm snapshot={impact} subject="Esta alteração" busy={form.busy}
+      onCancel={() => setImpact(undefined)} onConfirm={() => { void persist(impact.revision).then(saved => { if (saved) setImpact(undefined) }) }} />}
   </Drawer>
 }

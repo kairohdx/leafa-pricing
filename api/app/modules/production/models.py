@@ -6,14 +6,14 @@ from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text, UniqueC
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
-from app.db.mixins import TenantMixin, tenant_fk, tenant_key
+from app.db.mixins import TenantMixin, ArchiveMixin, tenant_fk, tenant_key
 from app.db.types import ScaledDecimal
 
 if TYPE_CHECKING:
     from app.modules.products.models import Product
 
 
-class ProductionStage(TenantMixin, TimestampMixin, Base):
+class ProductionStage(TenantMixin, ArchiveMixin, TimestampMixin, Base):
     __tablename__ = "production_stages"
     __table_args__ = (
         tenant_key("production_stages"),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decimalInput, decimalText } from './decimals'
+import { decimalInput, decimalText, moneyText } from './decimals'
 import { ApiError } from '../../api/client'
 
 describe('decimais exatos do catálogo', () => {
@@ -24,5 +24,13 @@ describe('decimais exatos do catálogo', () => {
   it('formata valores maiores que inteiros seguros sem converter para Number', () => {
     expect(decimalText('9007199254740993.01')).toBe('9.007.199.254.740.993,01')
     expect(decimalText('0.000001')).toBe('0,000001')
+  })
+  it.each([
+    ['12.00', 'BRL', 'R$\u00a012,00'],
+    ['-12.00', 'BRL', '-\u2060R$\u00a012,00'],
+    ['1234.50', 'USD', 'US$\u00a01.234,50'],
+    ['0.001', 'BRL', 'menos de R$\u00a00,01'],
+  ])('mantém o valor monetário indivisível: %s %s', (value, currency, expected) => {
+    expect(moneyText(value, currency)).toBe(expected)
   })
 })

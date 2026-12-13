@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { RuleDrawer } from './RuleEditor'
@@ -58,8 +58,10 @@ it('cria regra com taxas de perfil sem enviar campos manuais', async () => {
   }))
 })
 
-it('carrega parâmetros canônicos ao editar e troca para taxas manuais sem restaurar valores ocultos', async () => {
-  api.mockResolvedValue({ ...savedRule, parameters: { fee_source: 'manual', margin: '22.5', fees: '0', fixed_cost: '0', rounding: 'ending_99' } })
+it('salva diretamente a edição quando a regra não afeta produtos ativos', async () => {
+  api.mockImplementation(async (path: string) => path.startsWith('/dependencies/impact/')
+    ? { entity_type: 'pricing_rule', entity_id: 'rule-1', total: 0, items: [], revision: 'a'.repeat(64) }
+    : { ...savedRule, parameters: { fee_source: 'manual', margin: '22.5', fees: '0', fixed_cost: '0', rounding: 'ending_99' } })
   const person = userEvent.setup()
   render(<RuleDrawer item={savedRule} onClose={vi.fn()} onSaved={vi.fn()} />)
 
@@ -72,6 +74,9 @@ it('carrega parâmetros canônicos ao editar e troca para taxas manuais sem rest
   await person.clear(screen.getByLabelText('Taxas/comissões (%)'))
   await person.type(screen.getByLabelText('Taxas/comissões (%)'), '10')
   await person.click(screen.getByRole('button', { name: 'Salvar alterações' }))
+  await waitFor(() => expect(api).toHaveBeenCalledWith('/pricing-rules/rule-1', expect.objectContaining({
+    method: 'PATCH', body: expect.stringContaining('expected_impact_revision'),
+  })))
 
   expect(api).toHaveBeenCalledWith('/pricing-rules/rule-1', expect.objectContaining({
     method: 'PATCH',
@@ -82,6 +87,7 @@ it('carrega parâmetros canônicos ao editar e troca para taxas manuais sem rest
       strategy_key: 'margin_fees',
       parameters: { fee_source: 'manual', margin: '22.5', fees: '10', fixed_cost: '0', rounding: 'ending_99' },
       expected_version: 1,
+      expected_impact_revision: 'a'.repeat(64),
     }),
   }))
 })

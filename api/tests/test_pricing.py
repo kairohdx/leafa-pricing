@@ -48,10 +48,10 @@ def test_default_replacement_archive_and_restore(client):
     archived = client.post(first_path + "/archive", headers=admin).json()
     assert not archived["is_default"] and archived["version"] == 4
     assert client.post(first_path + "/archive", headers=admin).json()["version"] == 4
-    assert client.patch(first_path, headers=admin, json={"expected_version": 4, "name": "No"}).status_code == 409
+    assert client.patch(first_path, headers=admin, json={"expected_version": 4, "name": "No"}).status_code == 200
     client.patch(second_path, headers=admin, json={"expected_version": 2, "is_default": True})
     restored = client.post(first_path + "/restore", headers=admin).json()
-    assert not restored["is_default"] and restored["version"] == 5
+    assert not restored["is_default"] and restored["version"] == 6
     assert client.get(second_path, headers=admin).json()["is_default"]
     assert client.patch(second_path, headers=admin, json={"expected_version": 3, "is_default": False}).status_code == 200
 

@@ -1,13 +1,13 @@
 from collections.abc import Mapping
 
 from fastapi import HTTPException
-from sqlalchemy import update
 
 from app.core.dependencies import get_tenant_record, tenant_statement
+from app.core.tenant_write import lock_company
+from app.core.data_dependencies import active_product_summary, dependency_conflict, impact_snapshot
 from app.db.pagination import paginate
 from app.db.types import utc_now
 from app.modules.audit.models import AuditEvent
-from app.modules.companies.models import Company
 from app.modules.pricing.models import PricingRule
 from app.modules.pricing.schemas import PricingRuleRead
 from app.modules.pricing.domain import StrategyParameters
@@ -30,12 +30,6 @@ def validate_rule(
         return parse_strategy_parameters(strategy, parameters)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-
-
-def lock_company(db, auth):
-    # Serialize rule writes per company on SQLite and PostgreSQL, without changing timestamps.
-    db.execute(update(Company).where(Company.id == auth.company_id).values(updated_at=Company.updated_at))
-    db.expire_all()
 
 
 def audit(db, auth, rule, action, changes, request_id):
@@ -65,7 +59,7 @@ def create(db, auth, data, request_id):
     parameters = validate_rule(data.strategy_key, data.parameters)
     values = data.model_dump(exclude={"is_default"})
     values["parameters"] = serialize_strategy_parameters(parameters)
-    lock_company(db, auth)
+    lock_company(db, auth.company_id)
     rule = PricingRule(**values, company_id=auth.company_id, version=1, is_default=False)
     db.add(rule)
     db.flush()
@@ -87,13 +81,20 @@ def create(db, auth, data, request_id):
 
 
 def edit(db, auth, rule_id, data, request_id):
-    lock_company(db, auth)
+    lock_company(db, auth.company_id)
     rule = get_tenant_record(db, PricingRule, rule_id, auth)
-    if rule.archived_at is not None:
-        raise HTTPException(409, "Restore this rule before editing it.")
     if data.expected_version != rule.version:
         raise HTTPException(409, "Rule changed; reload it before editing.")
-    values = data.model_dump(exclude_unset=True, exclude={"expected_version"})
+    values = data.model_dump(exclude_unset=True, exclude={"expected_version", "expected_impact_revision"})
+    operational_change = any(field in values for field in ("strategy_key", "parameters"))
+    if operational_change:
+        total, _, revision = impact_snapshot(db, auth.company_id, "pricing_rule", rule.id)
+        if total and data.expected_impact_revision is None:
+            raise HTTPException(409, "Confira os produtos afetados antes de salvar a alteração da regra.")
+        if data.expected_impact_revision is not None and revision != data.expected_impact_revision:
+            raise HTTPException(409, "Os produtos relacionados mudaram desde a conferência. Confira o impacto atualizado antes de salvar.")
+    if rule.archived_at is not None and values.get("is_default") is True:
+        raise HTTPException(409, "Restaure a regra antes de defini-la como padrão.")
     if "strategy_key" in values or "parameters" in values:
         parameters = validate_rule(
             values.get("strategy_key", rule.strategy_key),
@@ -117,10 +118,14 @@ def edit(db, auth, rule_id, data, request_id):
 
 
 def archive(db, auth, rule_id, archived, request_id):
-    lock_company(db, auth)
+    lock_company(db, auth.company_id)
     rule = get_tenant_record(db, PricingRule, rule_id, auth)
     if (rule.archived_at is not None) == archived:
         return rule
+    if archived:
+        total, dependents = active_product_summary(db, auth.company_id, "pricing_rule", rule.id)
+        if total:
+            raise HTTPException(409, dependency_conflict("pricing_rule", rule.id, rule.name, total, dependents))
     rule.archived_at = utc_now() if archived else None
     # Restoring never silently replaces the current default.
     rule.is_default = False

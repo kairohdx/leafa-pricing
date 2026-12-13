@@ -30,9 +30,14 @@ export function rounded(value: string, scale: number): string {
   return `${negative && units ? '-' : ''}${scale ? `${digits.slice(0, -scale)}.${digits.slice(-scale)}` : digits}`
 }
 export function moneyText(value: string, currency: string): string {
-  if (/^0\.0*[1-9]/.test(value) && BigInt(value.split('.')[0]) === 0n && value.split('.')[1].slice(0, 2) === '00') return `menos de ${currencySymbol(currency)} 0,01`
-  const [whole, fraction] = rounded(value, 2).split('.')
-  return `${currencySymbol(currency)} ${whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${fraction}`
+  const symbol = currencySymbol(currency)
+  if (/^0\.0*[1-9]/.test(value) && BigInt(value.split('.')[0]) === 0n && value.split('.')[1].slice(0, 2) === '00') {
+    return `menos de ${symbol}\u00a00,01`
+  }
+  const [signedWhole, fraction] = rounded(value, 2).split('.')
+  const negative = signedWhole.startsWith('-')
+  const whole = signedWhole.replace(/^-/, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+  return `${negative ? '-\u2060' : ''}${symbol}\u00a0${whole},${fraction}`
 }
 
 export function pastedMoney(text: string): string {

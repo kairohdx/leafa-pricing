@@ -8,8 +8,9 @@ import type { Rule } from '../pages/trading/types'
 import { strategyName } from './strategies'
 import { discountSteps, usePreferences } from './preferences'
 import { RuleDrawer } from './RuleEditor'
-import { Button, CurrencyInput, Pager, PercentageInput, Status, TextInput, canonicalDecimal, useQuery, type Page } from './ui'
+import { Button, CurrencyInput, Dialog, Pager, PercentageInput, Status, TextInput, canonicalDecimal, useQuery, type Page } from './ui'
 import { requestBody, type Band, type Expense, type FeeProfile } from './simulation'
+import { ImpactConfirm, type ImpactSnapshot } from './ImpactConfirm'
 
 const tabs = [
   ['taxas', 'Taxas de venda'], ['regras', 'Regras de preço'], ['simulacoes', 'Simulações'],
@@ -34,6 +35,9 @@ function FeesForm({ initial, onSaved }: { initial?: FeeProfile; onSaved: (profil
   const [draft, setDraft] = useState<FeeDraft>(initial || emptyProfile)
   const [error, setError] = useState('')
   const [specificFields, setSpecificFields] = useState<Record<string, string>>({})
+  const [impact, setImpact] = useState<ImpactSnapshot>()
+  const [pendingBody, setPendingBody] = useState<Record<string, unknown>>()
+  const [impactLoading, setImpactLoading] = useState(false)
   const form = useFormAction()
   const fields = { ...form.fields, ...specificFields }
   const change = <K extends keyof FeeDraft>(field: K, value: FeeDraft[K]) => setDraft(current => ({ ...current, [field]: value }))
@@ -41,6 +45,23 @@ function FeesForm({ initial, onSaved }: { initial?: FeeProfile; onSaved: (profil
   const expenseChange = (index: number, part: Partial<Expense>) => change('conditional_expenses', draft.conditional_expenses.map((expense, row) => row === index ? { ...expense, ...part } : expense))
   const cash = (value: string) => canonicalDecimal(value, { scale: 2, allowZero: true })
   const rate = (value: string) => canonicalDecimal(value, { scale: 6, max: '100', allowZero: true })
+
+  async function persist(body: Record<string, unknown>, revision?: string) {
+    return form.run(async () => {
+      const path = '/marketplace-fee-profiles' + (initial ? '/' + initial.id : '')
+      const payload = { ...body, ...(revision ? { expected_impact_revision: revision } : {}) }
+      let profile: FeeProfile
+      try {
+        profile = await api<FeeProfile>(path, requestBody(initial ? payload : { ...payload, marketplace_key: 'tiktok_shop' }, initial ? 'PATCH' : 'POST'))
+      } catch (cause) {
+        if (cause instanceof ApiError) setSpecificFields(Object.fromEntries(cause.fields.filter(field => feeErrors[field.code])
+          .map(field => [field.field.replace(/^body\./, ''), feeErrors[field.code]])))
+        throw cause
+      }
+      setDraft(profile)
+      onSaved(profile)
+    }, { success: 'Alterações salvas.' })
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -69,19 +90,18 @@ function FeesForm({ initial, onSaved }: { initial?: FeeProfile; onSaved: (profil
       return
     }
     const body = { mandatory_percent: mandatoryPercent, mandatory_fixed_fee: mandatoryFixed, mandatory_percent_cap: cap, bands, conditional_expenses: expenses }
-    await form.run(async () => {
-      const path = '/marketplace-fee-profiles' + (initial ? '/' + initial.id : '')
-      let profile: FeeProfile
+    if (initial) {
+      setImpactLoading(true)
       try {
-        profile = await api<FeeProfile>(path, requestBody(initial ? body : { ...body, marketplace_key: 'tiktok_shop' }, initial ? 'PATCH' : 'POST'))
-      } catch (cause) {
-        if (cause instanceof ApiError) setSpecificFields(Object.fromEntries(cause.fields.filter(field => feeErrors[field.code])
-          .map(field => [field.field.replace(/^body\./, ''), feeErrors[field.code]])))
-        throw cause
+        const snapshot = await api<ImpactSnapshot>('/dependencies/impact/fees')
+        if (snapshot.total > 0) { setPendingBody(body); setImpact(snapshot) }
+        else await persist(body, snapshot.revision)
       }
-      setDraft(profile)
-      onSaved(profile)
-    }, { success: 'Alterações salvas.' })
+      catch { setError('Não foi possível consultar os produtos afetados. Tente novamente.') }
+      finally { setImpactLoading(false) }
+      return
+    }
+    await persist(body)
   }
 
   function addBand() {
@@ -98,8 +118,9 @@ function FeesForm({ initial, onSaved }: { initial?: FeeProfile; onSaved: (profil
     <p className="op-muted">Alterar as taxas atualiza os cálculos no Leafa. Os anúncios na sua loja permanecem como estão.</p>
     {!initial && <p className="op-notice">Configure as taxas da sua loja para calcular o ganho estimado por venda.</p>}
     <Status error={error || form.error || undefined} />
+    <Status loading={impactLoading} loadingMessage="Consultando produtos afetados..." />
     {form.success && <p role="status">{form.success}</p>}
-    <fieldset disabled={!admin || form.busy} className="op-fee-fieldset" aria-labelledby="required-fees-heading">
+    <fieldset disabled={!admin || form.busy || impactLoading} className="op-fee-fieldset" aria-labelledby="required-fees-heading">
       <h3 className="op-fee-heading" id="required-fees-heading">Taxas obrigatórias</h3>
       <p className="op-muted">Informe as cobranças aplicadas em toda venda. O limite monetário restringe somente a parte percentual.</p>
       <div className="op-grid op-simulation-fields">
@@ -111,7 +132,7 @@ function FeesForm({ initial, onSaved }: { initial?: FeeProfile; onSaved: (profil
           help="Valor máximo, em reais, cobrado pela taxa percentual. Não limita a taxa fixa." />
       </div>
     </fieldset>
-    <fieldset disabled={!admin || form.busy} className="op-fee-fieldset" aria-labelledby="fee-bands-heading">
+    <fieldset disabled={!admin || form.busy || impactLoading} className="op-fee-fieldset" aria-labelledby="fee-bands-heading">
       <div className="op-fee-heading">
         <h3 id="fee-bands-heading">Comissões por faixa de preço</h3>
         {admin && <Button tone="secondary" disabled={draft.bands.length >= 50} onClick={addBand}><Plus size={16} aria-hidden="true" />Adicionar faixa</Button>}
@@ -137,7 +158,7 @@ function FeesForm({ initial, onSaved }: { initial?: FeeProfile; onSaved: (profil
         {admin && draft.bands.length > 1 && index > 0 && <Button tone="secondary" onClick={() => removeBand(index)}>Remover faixa</Button>}
       </section>)}
     </fieldset>
-    <fieldset disabled={!admin || form.busy} className="op-fee-fieldset" aria-labelledby="additional-expenses-heading">
+    <fieldset disabled={!admin || form.busy || impactLoading} className="op-fee-fieldset" aria-labelledby="additional-expenses-heading">
       <div className="op-fee-heading">
         <h3 id="additional-expenses-heading">Despesas adicionais</h3>
         {admin && <Button tone="secondary" disabled={draft.conditional_expenses.length >= 10}
@@ -157,7 +178,12 @@ function FeesForm({ initial, onSaved }: { initial?: FeeProfile; onSaved: (profil
         {admin && <Button tone="secondary" onClick={() => change('conditional_expenses', draft.conditional_expenses.filter((_, row) => row !== index))}>Remover despesa</Button>}
       </section>)}
     </fieldset>
-    {admin && <div className="op-actions"><Button tone="primary" type="submit" disabled={form.busy}>{form.busy ? 'Salvando...' : 'Salvar taxas'}</Button></div>}
+    {admin && <div className="op-actions"><Button tone="primary" type="submit" disabled={form.busy || impactLoading}>{form.busy ? 'Salvando...' : 'Salvar taxas'}</Button></div>}
+    {impact && pendingBody && <Dialog title="Conferir impacto das taxas" onClose={() => { setImpact(undefined); setPendingBody(undefined) }} busy={form.busy}>
+      <ImpactConfirm snapshot={impact} subject="A alteração das taxas" busy={form.busy}
+        onCancel={() => { setImpact(undefined); setPendingBody(undefined) }}
+        onConfirm={() => { void persist(pendingBody, impact.revision).then(saved => { if (saved) { setImpact(undefined); setPendingBody(undefined) } }) }} />
+    </Dialog>}
   </form>
 }
 

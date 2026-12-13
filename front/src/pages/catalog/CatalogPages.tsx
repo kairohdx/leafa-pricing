@@ -81,14 +81,14 @@ function CatalogDetail({ initialItem, kind }: { initialItem: CatalogItem; kind: 
   const archived = Boolean(item.archived_at)
   return <><PageHeading section={config.title.toUpperCase()} title={item.name} description={archived ? 'Registro arquivado · histórico preservado' : 'Informações do catálogo'}><Link className="button secondary" to={`${config.route}${location.search}`}>Voltar ao catálogo</Link></PageHeading>
     {(message || location.state?.notice) && <p className="feedback success-message" role="status">{message || location.state.notice}</p>}
-    {editing && admin && !archived ? <CatalogForm kind={kind} item={item} onCancel={() => setEditing(false)} onSaved={(updated) => { setItem(updated); setEditing(false); setMessage('Registro atualizado.') }} /> :
+    {editing && admin ? <CatalogForm kind={kind} item={item} onCancel={() => setEditing(false)} onSaved={(updated) => { setItem(updated); setEditing(false); setMessage('Registro atualizado.') }} /> :
       <section className="detail-card"><div className="record-main"><h2>Dados do {config.singular}</h2><span className={`record-status ${archived ? '' : 'is-active'}`}>{archived ? 'Arquivado' : 'Ativo'}</span></div>
         <dl className="details">{'sku' in item && <div><dt>SKU</dt><dd>{item.sku || 'Não informado'}</dd></div>}
           {'purchase_cost' in item && <><div><dt>Compra</dt><dd>{decimalText(item.purchase_quantity)} {item.purchase_unit_code}</dd></div><div><dt>Custo da compra</dt><dd>{moneyText(item.purchase_cost, identity!.company.currency)}</dd></div></>}
           {'base_price' in item && <div><dt>Preço base</dt><dd>{moneyText(item.base_price, identity!.company.currency)}</dd></div>}
           <div className="wide-detail"><dt>{'notes' in item ? 'Observações' : 'Descrição'}</dt><dd className="preserve-lines">{('notes' in item ? item.notes : item.description) || 'Não informado'}</dd></div>
         </dl>
-        {admin && <div className="form-actions">{!archived && <button className="button secondary" onClick={() => { setEditing(true); setMessage('') }}><Pencil size={16} />Editar {config.singular}</button>}<ArchiveButton item={item} path={`/${kind}/${item.id}`} onSaved={(updated) => { setItem(updated); setMessage(updated.archived_at ? 'Registro arquivado.' : 'Registro restaurado.') }} /></div>}
+        {admin && <div className="form-actions"><button className="button secondary" onClick={() => { setEditing(true); setMessage('') }}><Pencil size={16} />Editar {config.singular}</button><ArchiveButton item={item} path={`/${kind}/${item.id}`} onSaved={(updated) => { setItem(updated); setMessage(updated.archived_at ? 'Registro arquivado.' : 'Registro restaurado.') }} /></div>}
       </section>}
     {'purchase_unit_code' in item && <PackagesPanel material={item} />}
     {'materials' in item && <CompositionPanel product={item} />}

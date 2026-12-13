@@ -12,6 +12,7 @@ class MaterialCreate(Schema):
     notes: str | None = None
 
 class MaterialUpdate(Patch):
+    expected_impact_revision: Annotated[str, Field(min_length=64, max_length=64)] | None = None
     name: Name | None = None
     sku: Annotated[str, Field(min_length=1, max_length=60)] | None = Field(default=None, json_schema_extra={"nullable": True})
     purchase_unit_code: Code | None = None

@@ -254,7 +254,7 @@ function moneyDigits(value: string) {
 export function money(value: string | null | undefined) {
   if (value == null || !/^-?\d+(?:\.\d+)?$/.test(expandDecimal(value))) return 'Não calculado'
   const digits = moneyDigits(value)
-  return (digits.startsWith('-') ? '-R$ ' : 'R$ ') + formatInput(digits.replace(/^-/, ''), 2)
+  return (digits.startsWith('-') ? '-R$\u00a0' : 'R$\u00a0') + formatInput(digits.replace(/^-/, ''), 2)
 }
 
 export function CopyPrice({ value }: { value: string }) {

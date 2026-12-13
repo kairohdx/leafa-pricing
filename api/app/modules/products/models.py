@@ -1,7 +1,7 @@
 from decimal import Decimal
 from typing import TYPE_CHECKING
 from uuid import UUID
-from sqlalchemy import String, Text, ForeignKey, CheckConstraint, UniqueConstraint, Index
+from sqlalchemy import String, Text, ForeignKey, CheckConstraint, UniqueConstraint, Index, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
 from app.db.mixins import TenantMixin, ArchiveMixin, tenant_key, tenant_fk
@@ -14,7 +14,11 @@ if TYPE_CHECKING:
 
 class Product(TenantMixin, ArchiveMixin, TimestampMixin, Base):
     __tablename__ = "products"
-    __table_args__ = (tenant_key("products"), tenant_fk("pricing_rule_id", "pricing_rules"), UniqueConstraint("company_id", "sku"), Index("ix_products_company_name", "company_id", "name"))
+    __table_args__ = (tenant_key("products"), tenant_fk("pricing_rule_id", "pricing_rules"),
+                      Index("uq_products_active_company_sku", "company_id", "sku", unique=True,
+                            sqlite_where=text("sku IS NOT NULL AND archived_at IS NULL"),
+                            postgresql_where=text("sku IS NOT NULL AND archived_at IS NULL")),
+                      Index("ix_products_company_name", "company_id", "name"))
     name: Mapped[str] = mapped_column(String(180))
     sku: Mapped[str | None] = mapped_column(String(60))
     description: Mapped[str | None] = mapped_column(Text)

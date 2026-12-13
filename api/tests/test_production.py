@@ -33,8 +33,9 @@ def test_reusable_stages_linking_costs_and_safe_deletion(catalog):
     assert client.get(f"/products/{first['id']}", headers=admin).json()["production_stages"][0]["stage"]["id"] == stage["id"]
 
     # The catalog cost is shared: editing it changes each product's next calculation.
+    impact = client.get(f"/dependencies/impact/production_stage/{stage['id']}", headers=admin).json()
     updated = client.patch(f"/production-stages/{stage['id']}", headers=admin,
-                           json={"cost_per_unit": "4.00"})
+                           json={"cost_per_unit": "4.00", "expected_impact_revision": impact["revision"]})
     assert updated.status_code == 200 and updated.json()["cost_per_unit"] == "4.00"
     for product_id in (first["id"], second["id"]):
         cost = client.get(f"/products/{product_id}/cost", headers=admin).json()
@@ -75,7 +76,22 @@ def test_validation_permissions_tenant_archive_and_duplicate_constraints(catalog
     assert link(client, admin, product_id, stage["id"]).status_code == 201
     client.post(f"/products/{product_id}/archive", headers=admin)
     assert link(client, admin, product_id, stage["id"]).status_code == 409
-    assert client.delete(f"/products/{product_id}/production-stages/{client.get(f'/products/{product_id}', headers=admin).json()['production_stages'][0]['id']}", headers=admin).status_code == 409
+    assert client.delete(f"/products/{product_id}/production-stages/{client.get(f'/products/{product_id}', headers=admin).json()['production_stages'][0]['id']}", headers=admin).status_code == 204
+
+
+def test_production_stage_archive_requires_active_links_to_be_removed(catalog):
+    client, admin, _ = catalog
+    product_id = product(client, admin).json()["id"]
+    stage = create_stage(client, admin).json()
+    linked = link(client, admin, product_id, stage["id"])
+    assert linked.status_code == 201
+    blocked = client.post(f"/production-stages/{stage['id']}/archive", headers=admin)
+    assert blocked.status_code == 409
+    assert blocked.json()["details"]["total"] == 1
+    assert client.delete(f"/products/{product_id}/production-stages/{linked.json()['id']}", headers=admin).status_code == 204
+    assert client.post(f"/production-stages/{stage['id']}/archive", headers=admin).status_code == 200
+    assert client.get("/production-stages?archived=true", headers=admin).json()["total"] == 1
+    assert client.post(f"/production-stages/{stage['id']}/restore", headers=admin).status_code == 200
 
 
 def test_sale_snapshot_keeps_original_stage_cost_after_catalog_edit(catalog):
@@ -90,7 +106,9 @@ def test_sale_snapshot_keeps_original_stage_cost_after_catalog_edit(catalog):
     captured = created["pricing_snapshot"]["calculation"]["lines"][0]["cost"]["production_costs"]
     assert captured[0]["cost_per_unit"] == "3.25"
 
-    client.patch(f"/production-stages/{stage['id']}", headers=admin, json={"cost_per_unit": "8.00"})
+    impact = client.get(f"/dependencies/impact/production_stage/{stage['id']}", headers=admin).json()
+    client.patch(f"/production-stages/{stage['id']}", headers=admin, json={"cost_per_unit": "8.00",
+        "expected_impact_revision": impact["revision"]})
     assert Decimal(client.get(f"/products/{product_record['id']}/cost", headers=admin).json()["base_cost"]) == Decimal("8")
     historical = client.post("/sales/preview", headers=admin, json={"sale_id": created["id"]}).json()
     assert historical["cost_total"] == "3.25"

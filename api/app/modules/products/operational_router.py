@@ -24,6 +24,12 @@ def products(db: Database, auth: CurrentAuth, params: Pagination, search: Search
     return service.list_products(db, auth, params, search, archived)
 
 
+@router.get("/products/sku-availability")
+def sku_availability(sku: Annotated[str, Query(min_length=1, max_length=60)], db: Database, auth: AdminAuth,
+                     exclude_product_id: UUID | None = None):
+    return {"available": service.sku_available(db, auth, sku.strip(), exclude_product_id)}
+
+
 @router.post("/products", response_model=ProductRead, status_code=201)
 def create_product(data: OperationalProductWrite, request: Request, db: Database, auth: AdminAuth):
     return service.write_product(db, auth, data, request.state.request_id)
@@ -61,5 +67,5 @@ def preview_material(data: MaterialCostInput, db: Database, auth: CurrentAuth):
 
 
 @router.get("/production-stages", response_model=Page[OperationalStageSummary])
-def production_stages(db: Database, auth: CurrentAuth, params: Pagination, search: Search = None):
-    return service.list_stages(db, auth, params, search)
+def production_stages(db: Database, auth: CurrentAuth, params: Pagination, search: Search = None, archived: bool = False):
+    return service.list_stages(db, auth, params, search, archived)

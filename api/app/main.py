@@ -25,6 +25,7 @@ from app.modules.pricing.simulation_router import router as simulation_router
 from app.modules.pricing.groups_router import router as pricing_groups_router
 from app.modules.sales.router import router as sales_router
 from app.modules.audit.router import router as audit_router
+from app.modules.dependencies.router import router as dependencies_router
 from app.modules.analytics.router import router as analytics_router
 
 
@@ -68,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(pricing_groups_router)
     app.include_router(sales_router)
     app.include_router(audit_router)
+    app.include_router(dependencies_router)
     app.include_router(analytics_router)
 
     @app.get("/health", tags=["Health"])

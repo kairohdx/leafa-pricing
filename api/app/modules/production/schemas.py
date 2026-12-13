@@ -1,4 +1,6 @@
+from typing import Annotated
 from uuid import UUID
+from datetime import datetime
 
 from pydantic import Field
 
@@ -12,13 +14,14 @@ class ProductionStageCreate(Schema):
 
 
 class ProductionStageUpdate(Patch):
+    expected_impact_revision: Annotated[str, Field(min_length=64, max_length=64)] | None = None
     name: Name | None = None
     cost_per_unit: Money | None = None
     description: str | None = Field(default=None, json_schema_extra={"nullable": True})
 
 
 class ProductionStageRead(ProductionStageCreate, TenantRead):
-    pass
+    archived_at: datetime | None
 
 
 class ProductProductionStageRead(Schema):

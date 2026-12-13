@@ -33,10 +33,10 @@ describe('valores exatos', () => {
     expect(pastedMoney('92233720368547758,07')).toBe('92233720368547758.07')
     expect(() => pastedMoney('92233720368547758,08')).toThrow()
     expect(() => pastedMoney('1,234.56')).toThrow()
-    expect(moneyText('9007199254740993.12', 'USD')).toBe('US$ 9.007.199.254.740.993,12')
+    expect(moneyText('9007199254740993.12', 'USD')).toBe('US$\u00a09.007.199.254.740.993,12')
     expect(decimalText('0.000001')).toBe('0,000001')
     expect(decimalText('2.000000')).toBe('2')
-    expect(moneyText('0.000001', 'BRL')).toBe('menos de R$ 0,01')
+    expect(moneyText('0.000001', 'BRL')).toBe('menos de R$\u00a00,01')
   })
   it('mantém caret e substitui apenas o trecho selecionado', async () => {
     const user = userEvent.setup(); render(<Example initial="1234.56" />)

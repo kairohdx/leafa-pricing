@@ -122,10 +122,12 @@ def test_sale_replays_captured_fee_profile_and_new_sale_uses_updated_profile(cat
     assert snapshot["fee_profile"]["bands"][0]["commission_percent"] == "10.000000"
     assert snapshot["calculation"]["lines"][0]["pricing"]["parameters"] == canonical_parameters
 
+    impact = client.get("/dependencies/impact/fees", headers=admin).json()
     updated_profile = client.patch(
         f"/marketplace-fee-profiles/{profile['id']}",
         headers=admin,
         json={
+            "expected_impact_revision": impact["revision"],
             "bands": [
                 {
                     "minimum_price": "0",

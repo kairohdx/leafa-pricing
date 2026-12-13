@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Calculator, ChevronDown, ChevronRight, Receipt, Search, Settings2 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { configurationErrors } from '../pages/trading/PricingCalculator'
+import { MoneyValue } from '../components/MoneyValue'
 import type { RuleConfiguration } from '../pages/trading/types'
 import { discountSteps, usePreferences } from './preferences'
 import { RuleFields } from './RuleEditor'
@@ -42,7 +43,7 @@ function Gain({ value }: { value: string | null }) {
   const nonzero = value && hasAmount(value)
   const negative = nonzero && value.startsWith('-')
   return <span className={negative ? 'op-loss' : nonzero ? 'op-profit' : undefined}>
-    {money(value)}{negative && <small> · Prejuízo</small>}
+    <MoneyValue>{money(value)}</MoneyValue>{negative && <small> · Prejuízo</small>}
   </span>
 }
 
@@ -80,9 +81,9 @@ function SettlementDetails({ settlement, title, totalCost, showGainHelp = true }
     ...settlement.conditional_expenses,
   ].filter(row => hasAmount(row.amount))
   return <details className="op-settlement"><summary>{title || 'Entender o cálculo'}</summary>
-    <dl className="op-calculation">{costs.map((row, index) => <div key={index}><dt>{row.name}</dt><dd>{money(row.amount)}</dd></div>)}
-      {totalCost != null && <div><dt>Custo do produto</dt><dd>{money(totalCost)}</dd></div>}
-      <div><dt>Recebimento após comissão e taxas obrigatórias</dt><dd>{money(settlement.estimated_receipt)}</dd></div></dl>
+    <dl className="op-calculation">{costs.map((row, index) => <div key={index}><dt>{row.name}</dt><dd><MoneyValue>{money(row.amount)}</MoneyValue></dd></div>)}
+      {totalCost != null && <div><dt>Custo do produto</dt><dd><MoneyValue>{money(totalCost)}</MoneyValue></dd></div>}
+      <div><dt>Recebimento após comissão e taxas obrigatórias</dt><dd><MoneyValue>{money(settlement.estimated_receipt)}</MoneyValue></dd></div></dl>
     <p className="op-muted">O recebimento após comissão e taxas obrigatórias não desconta o custo do produto nem as despesas adicionais.</p>
     {costHasExtendedPrecision && <p className="op-muted">Os valores exibidos são arredondados para facilitar a leitura. Os cálculos utilizam a precisão original dos custos.</p>}
     {showGainHelp && <p className="op-muted">{gainHelp}</p>}
@@ -190,7 +191,7 @@ function GroupDetails({ group, applied, expenses, stale }: { group: Group; appli
               }
             }}>
           <td>{percentage(row.discount_percent)}{appliedRow && <small> · Aplicado</small>}</td>
-          <td>{money(row.effective_price)}</td><td>{money(row.total_fees_with_conditional_expenses ?? row.total_fees)}</td>
+          <td><MoneyValue>{money(row.effective_price)}</MoneyValue></td><td><MoneyValue>{money(row.total_fees_with_conditional_expenses ?? row.total_fees)}</MoneyValue></td>
           <td><Gain value={row.gain_after_all_conditional_expenses} /></td>
         </tr>})}</tbody></table></div>
       {selected && <SettlementDetails key={selected.discount_percent} settlement={selected} title={'Entender o cálculo · ' + percentage(selected.discount_percent)} totalCost={item.costs?.total_cost} />}
@@ -296,9 +297,9 @@ function ProductsPricing({ profile }: { profile?: FeeProfile }) {
                   }}>{expandedMembers === group.group_id ? 'Ocultar produtos' : 'Ver produtos'}</Button>}
               </div>
             </div>
-            <div className="op-group-value"><small>Custo do produto</small><strong>{money(group.total_cost)}</strong></div>
+            <div className="op-group-value"><small>Custo do produto</small><strong><MoneyValue>{money(group.total_cost)}</MoneyValue></strong></div>
             <div className="op-group-value"><small>Ganho com {percentage(shown.discount)}</small><strong><Gain value={group.estimated_gain} /></strong></div>
-            <div className="op-group-value"><small>Preço de referência</small><strong>{money(group.reference_price)}{group.reference_price !== null && <CopyPrice value={group.reference_price} />}</strong></div>
+            <div className="op-group-value"><small>Preço de referência</small><strong><MoneyValue>{money(group.reference_price)}</MoneyValue>{group.reference_price !== null && <CopyPrice value={group.reference_price} />}</strong></div>
             {expandedMembers === group.group_id && <section className="op-members op-group-members" aria-label="Produtos vinculados">
               <Status loading={memberList.loading} error={memberList.error}
                 retry={memberList.status === 404 ? refreshGroups : memberList.reload} loadingMessage="Carregando produtos..." />
@@ -448,8 +449,8 @@ function CustomPricing({ product, profile, onChooseAnother }: {
   return <>
     <section className="op-panel op-custom-summary" aria-label="Resumo do produto">
       <div><h2>{product.name}</h2><p>{product.sku ? 'SKU · ' + product.sku : 'Sem SKU informado'}</p></div>
-      <dl><div><dt>Custo do produto</dt><dd>{item?.costs?.total_cost != null ? money(item.costs.total_cost) : '—'}</dd></div>
-        <div><dt>Preço de referência</dt><dd>{item?.reference_price != null ? money(item.reference_price) : '—'}</dd></div></dl>
+      <dl><div><dt>Custo do produto</dt><dd>{item?.costs?.total_cost != null ? <MoneyValue>{money(item.costs.total_cost)}</MoneyValue> : '—'}</dd></div>
+        <div><dt>Preço de referência</dt><dd>{item?.reference_price != null ? <MoneyValue>{money(item.reference_price)}</MoneyValue> : '—'}</dd></div></dl>
     </section>
     <div className="op-custom-layout">
     <form className="op-panel op-custom-form" onSubmit={event => { event.preventDefault(); if (request) { setExplicit(request); if (request === applied) result.reload() } }}>
@@ -482,11 +483,11 @@ function CustomPricing({ product, profile, onChooseAnother }: {
       <dl className="op-result-primary">
         <div><dt>Ganho estimado por unidade</dt><dd className="op-result-highlight"><Gain value={gain ?? null} /></dd></div>
         <div><dt>Preço anunciado</dt><dd className="op-result-highlight">{item?.announced_price_used != null
-          ? <>{money(item.announced_price_used)}{item.announced_price_used !== item.reference_price && <CopyPrice value={item.announced_price_used} />}</>
+          ? <><MoneyValue>{money(item.announced_price_used)}</MoneyValue>{item.announced_price_used !== item.reference_price && <CopyPrice value={item.announced_price_used} />}</>
           : '—'}</dd></div>
-        <div><dt>Preço após desconto</dt><dd className="op-result-highlight">{settlement?.effective_price != null ? money(settlement.effective_price) : '—'}</dd></div>
+        <div><dt>Preço após desconto</dt><dd className="op-result-highlight">{settlement?.effective_price != null ? <MoneyValue>{money(settlement.effective_price)}</MoneyValue> : '—'}</dd></div>
         <div><dt>Preço mínimo para anunciar</dt><dd className="op-result-highlight">{item?.recommendation?.announced_price
-          ? <>{money(item.recommendation.announced_price)}<CopyPrice value={item.recommendation.announced_price} /></>
+          ? <><MoneyValue>{money(item.recommendation.announced_price)}</MoneyValue><CopyPrice value={item.recommendation.announced_price} /></>
           : item?.recommendation ? 'Nenhum preço viável' : item ? 'Não calculado' : '—'}</dd></div>
       </dl>
       {gainMessage && <p className="op-result-status">{gainMessage}</p>}
@@ -495,7 +496,7 @@ function CustomPricing({ product, profile, onChooseAnother }: {
           : !product.pricing_rule_id && !item.announced_price_used ? withoutRule : unavailable)}</p>}
       {item && !settlement && !result.data?.marketplace_profile_id && <Link to="/operacao/configuracoes?aba=taxas">Configurar taxas de venda</Link>}
       <dl className="op-result-details">
-        <div><dt>Taxas e despesas da venda</dt><dd>{settlement ? money(settlement.total_fees_with_conditional_expenses ?? settlement.total_fees) : '—'}</dd></div>
+        <div><dt>Taxas e despesas da venda</dt><dd>{settlement ? <MoneyValue>{money(settlement.total_fees_with_conditional_expenses ?? settlement.total_fees)}</MoneyValue> : '—'}</dd></div>
         <div><dt>Desconto aplicado</dt><dd>{settlement ? percentage(settlement.discount_percent) : '—'}</dd></div>
         {item?.recommendation?.promotion && <div><dt>Ganho estimado com o preço mínimo</dt><dd><Gain value={item.recommendation.promotion.gain_after_all_conditional_expenses} /></dd></div>}
       </dl>
