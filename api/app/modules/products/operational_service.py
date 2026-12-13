@@ -154,7 +154,10 @@ def _sku_conflict():
 def _write_product(db, auth, data, request_id, product_id=None):
     lock_company(db, auth.company_id)
     record = _product_for_write(db, auth, product_id) if product_id is not None else None
-    if not sku_available(db, auth, data.sku, product_id):
+    # SKU uniqueness applies to active products. Archived products may be
+    # edited to use a SKU that is currently assigned to an active product;
+    # restoration performs the definitive conflict check.
+    if (record is None or record.archived_at is None) and not sku_available(db, auth, data.sku, product_id):
         _sku_conflict()
     _load_dependencies(db, auth, data, record)
     fields = data.model_dump(exclude={"materials", "production_stages"})
@@ -185,7 +188,9 @@ def write_product(db, auth, data, request_id, product_id=None):
         return _write_product(db, auth, data, request_id, product_id)
     except IntegrityError:
         db.rollback()
-        if data.sku and not sku_available(db, auth, data.sku, product_id):
+        archived_target = product_id is not None and db.scalar(tenant_statement(Product, auth).where(
+            Product.id == product_id, Product.archived_at.is_not(None)).limit(1)) is not None
+        if data.sku and not archived_target and not sku_available(db, auth, data.sku, product_id):
             _sku_conflict()
         raise HTTPException(409, {"code": "integrity_conflict",
             "message": "O produto não pôde ser salvo porque os dados entraram em conflito.",

@@ -64,7 +64,7 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
       finally { setImpactLoading(false) }
     } else await save()
   }
-  return <Drawer title={item ? 'Editar material' : 'Novo material'} onClose={onClose} busy={form.busy}
+  return <Drawer title={impact && confirm ? 'Confirmar alteração do material' : item ? 'Editar material' : 'Novo material'} onClose={onClose} busy={form.busy}
     dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
     {confirm && impact ? <ImpactConfirm snapshot={impact} subject="A alteração do custo do material" busy={form.busy}
       onCancel={() => { setConfirm(false); setImpact(undefined) }}
@@ -146,7 +146,7 @@ export function StageDrawer({ item, adding, onClose, onSaved }: DrawerProps<Oper
       finally { setImpactLoading(false) }
     } else await save()
   }
-  return <Drawer title={item ? 'Editar etapa de produção' : 'Nova etapa de produção'} onClose={onClose} busy={form.busy}
+  return <Drawer title={impact && confirm ? 'Confirmar alteração da etapa' : item ? 'Editar etapa de produção' : 'Nova etapa de produção'} onClose={onClose} busy={form.busy}
     dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
     {confirm && impact ? <ImpactConfirm snapshot={impact} subject="A alteração do custo da etapa" busy={form.busy}
       onCancel={() => { setConfirm(false); setImpact(undefined) }}

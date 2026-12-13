@@ -119,9 +119,9 @@ export function RuleDrawer({ item, onClose, onSaved, adding }: { item?: Rule; on
     await persist()
   }
   const errors = { ...form.fields, ...invalid }
-  return <Drawer title={item ? 'Editar regra de preço' : 'Nova regra de preço'} onClose={onClose} busy={form.busy}
+  return <Drawer title={impact && item ? 'Confirmar alteração da regra' : item ? 'Editar regra de preço' : 'Nova regra de preço'} onClose={onClose} busy={form.busy}
     dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
-    <form className="op-form" hidden={Boolean(impact && item)} onSubmit={submit}>
+    {!(impact && item) && <form className="op-form" onSubmit={submit}>
       <fieldset disabled={form.busy || impactBusy}>
       {adding && <p className="op-muted">A regra ficará disponível para outros produtos também.</p>}
       <TextInput label="Nome da regra" required maxLength={180} value={draft.name}
@@ -137,7 +137,7 @@ export function RuleDrawer({ item, onClose, onSaved, adding }: { item?: Rule; on
         {form.busy ? 'Salvando...' : adding ? 'Salvar e selecionar' : item ? 'Salvar alterações' : 'Salvar regra'}
       </Button></div>
       </fieldset>
-    </form>
+    </form>}
     {impact && item && <ImpactConfirm snapshot={impact} subject="Esta alteração" busy={form.busy}
       onCancel={() => setImpact(undefined)} onConfirm={() => { void persist(impact.revision).then(saved => { if (saved) setImpact(undefined) }) }} />}
   </Drawer>

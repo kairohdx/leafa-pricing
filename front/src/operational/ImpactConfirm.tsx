@@ -41,11 +41,10 @@ export function ImpactConfirm({ snapshot, subject, busy, onCancel, onConfirm }: 
   return <section className="op-impact-confirm" aria-label="Conferência do impacto">
     <div className="op-impact-body">
       {!listing ? <>
-        <h3>Confira o impacto antes de salvar</h3>
         <p>{subject} afeta <strong>{snapshot.total}</strong> {snapshot.total === 1 ? 'produto ativo' : 'produtos ativos'}.</p>
         <ul className="op-impact-summary-list">{items.slice(0, 3).map(item => <li key={item.id}>{item.name}</li>)}</ul>
         {snapshot.total > 3 && <Button onClick={() => void load()}>Consultar produtos relacionados</Button>}
-        <p className="op-muted">As vendas concluídas mantêm seus dados históricos. A consulta não altera o formulário.</p>
+        <p className="op-muted">Ao salvar, o cálculo dos produtos afetados será atualizado.</p>
       </> : <>
         <h3>Produtos relacionados</h3>
         <div className="op-search">

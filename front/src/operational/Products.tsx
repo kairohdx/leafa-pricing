@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Calculator, ChevronDown, Ellipsis, Pencil, Plus } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
@@ -252,6 +252,9 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
   const [picker, setPicker] = useState<'material' | 'stage' | 'rule'>()
   const [validation, setValidation] = useState<Record<string, string>>({})
   const [skuChecking, setSkuChecking] = useState(false)
+  const skuDraft = useRef(initial.sku)
+  const skuEdited = useRef(false)
+  const skuCheckRequest = useRef(0)
   const [message, setMessage] = useState('')
   const [discount, setDiscount] = useState(simulation.referenceDiscount)
   const [manualPreview, setManualPreview] = useState<string>()
@@ -273,6 +276,7 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
   const displayed = query.data
   const previewStale = Boolean(displayed && shouldPreview && !preview)
   const errors = { ...form.fields, ...validation }
+  const debouncedSku = useDebounced(draft.sku, 400)
 
   function changeStep(next: number) {
     setStep(next)
@@ -308,26 +312,39 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
     }
     return {}
   }
-  async function validateSku() {
-    const sku = draft.sku.trim()
-    if (!sku) { setValidation(previous => { const next = { ...previous }; delete next.sku; return next }); return true }
+  async function validateSku(value = draft.sku, focusInvalid = true) {
+    const sku = value.trim()
+    const request = ++skuCheckRequest.current
+    if (!sku) {
+      setSkuChecking(false)
+      setValidation(previous => { const next = { ...previous }; delete next.sku; return next })
+      return true
+    }
     setSkuChecking(true)
     try {
       const query = new URLSearchParams({ sku, ...(editing && source ? { exclude_product_id: source.id } : {}) })
       const result = await api<{ available: boolean }>('/operational/products/sku-availability?' + query)
+      if (request !== skuCheckRequest.current || sku !== skuDraft.current.trim()) return false
       if (!result.available && !source?.archived_at) {
         setValidation(previous => ({ ...previous, sku: 'Este SKU já está em uso por outro produto ativo.' }))
-        requestAnimationFrame(() => document.querySelector<HTMLElement>('.op-product-form [aria-invalid="true"]')?.focus())
+        if (focusInvalid) requestAnimationFrame(() => document.querySelector<HTMLElement>('.op-product-form [aria-invalid="true"]')?.focus())
         return false
       }
       setValidation(previous => { const next = { ...previous }; delete next.sku; return next })
-      if (!result.available && source?.archived_at) setMessage('Este SKU está em uso por outro produto ativo. O produto arquivado pode ser salvo, mas não poderá ser restaurado até o conflito ser resolvido.')
+      setMessage(!result.available && source?.archived_at
+        ? 'Este SKU está em uso por outro produto ativo. O produto arquivado pode ser salvo, mas não poderá ser restaurado até o conflito ser resolvido.'
+        : '')
       return true
     } catch {
+      if (request !== skuCheckRequest.current || sku !== skuDraft.current.trim()) return false
       setValidation(previous => ({ ...previous, sku: 'Não foi possível verificar este SKU. Tente novamente.' }))
       return false
-    } finally { setSkuChecking(false) }
+    } finally { if (request === skuCheckRequest.current) setSkuChecking(false) }
   }
+  useEffect(() => {
+    if (!skuEdited.current || debouncedSku.trim() !== skuDraft.current.trim()) return
+    void validateSku(debouncedSku, false)
+  }, [debouncedSku])
   async function advance() {
     const issues = issuesFor(step)
     setValidation(issues)
@@ -419,8 +436,17 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
             <h3>Qual produto você quer cadastrar?</h3><p>Escolha um nome que facilite encontrar o produto depois.</p>
             <TextInput label="Nome do produto" value={draft.name} required maxLength={180} placeholder="Ex.: Camiseta tradicional M"
               onChange={name => { invalidateFrom(0); setDraft(previous => ({ ...previous, name })) }} error={errors.name} />
-            <SkuInput label="Código ou SKU (opcional)" value={draft.sku} onChange={sku => { invalidateFrom(0); setDraft(previous => ({ ...previous, sku })); setValidation(previous => { const next = { ...previous }; delete next.sku; return next }) }}
-              help="Se você não utiliza códigos para seus produtos, deixe em branco." error={errors.sku} />
+            <SkuInput label="Código ou SKU (opcional)" value={draft.sku} onChange={sku => {
+              skuEdited.current = true
+              skuDraft.current = sku
+              skuCheckRequest.current += 1
+              setSkuChecking(false)
+              invalidateFrom(0)
+              setDraft(previous => ({ ...previous, sku }))
+              setMessage('')
+              setValidation(previous => { const next = { ...previous }; delete next.sku; return next })
+            }} help={skuChecking ? 'Verificando disponibilidade do SKU...' : 'Se você não utiliza códigos para seus produtos, deixe em branco.'}
+              error={errors.sku} />
             {(editing || source?.description) && <TextArea label="Descrição (opcional)" value={draft.description}
               onChange={description => { invalidateFrom(0); setDraft(previous => ({ ...previous, description })) }} />}
           </>}
