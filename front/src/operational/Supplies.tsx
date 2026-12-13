@@ -9,6 +9,7 @@ import { UnitField, useList, useUnits, type OperationalMaterial, type Operationa
 import { usePreferences } from './preferences'
 import { Button, CurrencyInput, Dialog, Drawer, LayerCancel, Pager, QuantityInput, SearchInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery } from './ui'
 import { ImpactConfirm, type ImpactSnapshot } from './ImpactConfirm'
+import { QueryTabs } from './ui'
 
 const quantityOptions = { scale: 6, max: '9223372036854.775807', allowZero: false }
 const moneyOptions = { scale: 2, max: '92233720368547758.07' }
@@ -188,15 +189,19 @@ function unitMoney(value: string | undefined) {
 }
 
 export function Supplies() {
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
   const tab = params.get('tab') === 'production' ? 'production' : 'material'
-  const setTab = (value: 'material' | 'production') => { const next = new URLSearchParams(params); next.set('tab', value); setParams(next) }
   return <>
     <header className="op-heading"><div><h1>Insumos</h1><p>Acompanhe e atualize os custos dos materiais e da produção.</p></div></header>
-    <div className="op-tabs" aria-label="Tipo de insumo">
-      <button type="button" aria-pressed={tab === 'material'} onClick={() => setTab('material')}>Materiais</button>
-      <button type="button" aria-pressed={tab === 'production'} onClick={() => setTab('production')}>Produção</button>
-    </div>
+    <QueryTabs
+      label="Tipo de insumo"
+      param="tab"
+      defaultValue="material"
+      tabs={[
+        { value: 'material', label: 'Materiais' },
+        { value: 'production', label: 'Produção' },
+      ]}
+    />
     {tab === 'material' ? <Materials /> : <Stages />}
   </>
 }
@@ -231,7 +236,17 @@ function Materials() {
   return <div className="op-stack">
     <div className="op-list-heading"><h2>Materiais</h2>{admin && <Button tone="primary" onClick={() => setDrawer('new')}><Plus size={16} />Cadastrar material</Button>}</div>
     <form className="op-search" onSubmit={searchList}><SearchInput label="Buscar materiais" value={list.input} onChange={list.setInput} /><Button type="submit">Buscar</Button></form>
-    <div className="op-tabs" aria-label="Visualização dos materiais"><button type="button" aria-pressed={!archived} onClick={() => showList(false)}>Ativos</button><button type="button" aria-pressed={archived} onClick={() => showList(true)}>Arquivados</button></div>
+    <QueryTabs
+      label="Visualização dos materiais"
+      param="archived"
+      defaultValue="false"
+      design="secondary"
+      clearParams={['page']}
+      tabs={[
+        { value: 'false', label: 'Ativos' },
+        { value: 'true', label: 'Arquivados' },
+      ]}
+    />
     <Status loading={Boolean(list.loading && !list.stale)} error={list.error} retry={list.reload} stale={list.stale}
       staleMessage="A lista anterior permanece visível enquanto os materiais são atualizados." message={list.loading ? 'Carregando materiais...' : undefined} />
     {message && <Status message={message} />}
@@ -296,7 +311,17 @@ function Stages() {
   return <div className="op-stack">
     <div className="op-list-heading"><h2>Etapas de produção</h2>{admin && <Button tone="primary" onClick={() => setDrawer('new')}><Plus size={16} />Cadastrar etapa de produção</Button>}</div>
     <form className="op-search" onSubmit={searchList}><SearchInput label="Buscar etapas" value={list.input} onChange={list.setInput} /><Button type="submit">Buscar</Button></form>
-    <div className="op-tabs" aria-label="Visualização das etapas"><button type="button" aria-pressed={!archived} onClick={() => showList(false)}>Ativas</button><button type="button" aria-pressed={archived} onClick={() => showList(true)}>Arquivadas</button></div>
+    <QueryTabs
+      label="Visualização das etapas"
+      param="archived"
+      defaultValue="false"
+      design="secondary"
+      clearParams={['page']}
+      tabs={[
+        { value: 'false', label: 'Ativas' },
+        { value: 'true', label: 'Arquivadas' },
+      ]}
+    />
     <Status loading={Boolean(list.loading && !list.stale)} error={list.error} retry={list.reload} stale={list.stale}
       staleMessage="A lista anterior permanece visível enquanto as etapas são atualizadas." message={list.loading ? 'Carregando etapas...' : undefined} />
     {message && <Status message={message} />}

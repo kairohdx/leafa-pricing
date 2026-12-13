@@ -6,7 +6,7 @@ import { MoneyValue } from '../components/MoneyValue'
 import type { RuleConfiguration } from '../pages/trading/types'
 import { discountSteps, usePreferences } from './preferences'
 import { RuleFields } from './RuleEditor'
-import { Button, CopyPrice, CurrencyInput, LoadingSpinner, Pager, PercentageInput, SearchInput, SelectInput, Status, canonicalDecimal, decimal, money, useDebounced, useQuery, type Page } from './ui'
+import { Button, CopyPrice, CurrencyInput, LoadingSpinner, Pager, PercentageInput, SearchInput, SelectInput, Status, canonicalDecimal, decimal, money, useDebounced, useQuery, QueryTabs, type Page } from './ui'
 import { comparisons, hasAmount, sameDiscount, type AppliedScenario, type Expense, type FeeProfile, type Group, type PreviewItem, type Settlement } from './simulation'
 import './pricing.css'
 
@@ -516,10 +516,15 @@ export function Pricing() {
   const product = useQuery<ProductChoice>(productId ? '/products/' + encodeURIComponent(productId) : null)
   return <div className="op-pricing">
     <header className="op-heading"><h1>Precificação</h1><p>Consulte os preços calculados e os ganhos estimados.</p></header>
-    <nav className="op-tabs" aria-label="Simulações de preço">
-      <Link to="/operacao/precificacao" aria-current={!custom ? 'page' : undefined}>Preços dos produtos</Link>
-      <Link to="?aba=personalizada" aria-current={custom ? 'page' : undefined}>Simulação personalizada</Link>
-    </nav>
+    <QueryTabs
+      label="Simulações de preço"
+      param="aba"
+      defaultValue=""
+      tabs={[
+        { value: '', label: 'Preços dos produtos' },
+        { value: 'personalizada', label: 'Simulação personalizada' },
+      ]}
+    />
     <Status error={profile.error} retry={profile.reload} />
     {custom ? <>
       <p className="op-muted">Use o preço de referência como ponto de partida ou informe o preço anunciado.</p>

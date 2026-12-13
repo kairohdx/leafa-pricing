@@ -12,7 +12,7 @@ import { RuleDrawer, type Rule } from './RuleEditor'
 import { configurationRows } from '../pages/trading/PricingCalculator'
 import { MaterialDrawer, StageDrawer } from './Supplies'
 import { strategyDescription, strategyFieldLabel, strategyName } from './strategies'
-import { Button, Dialog, GuardChanges, Pager, PercentageInput, QuantityInput, SearchInput, SkuInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery } from './ui'
+import { Button, Dialog, GuardChanges, Pager, PercentageInput, QuantityInput, SearchInput, SkuInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery, QueryTabs  } from './ui'
 
 const listPath = '/operacao/produtos'
 const quantityOptions = { scale: 6, max: '9223372036854.775807', allowZero: false }
@@ -69,11 +69,6 @@ export function ProductList() {
       setAction({ row, kind, retryCheck: true, error: 'Não foi possível verificar as dependências arquivadas. Tente novamente.' })
     }
   }
-  function setArchivedView(value: boolean) {
-    const next = new URLSearchParams(params)
-    next.set('archived', String(value)); next.delete('page')
-    setParams(next)
-  }
   function submitSearch(event: FormEvent) {
     list.onSubmit(event)
     const next = new URLSearchParams(params)
@@ -90,10 +85,17 @@ export function ProductList() {
         <SearchInput label="Buscar produtos" placeholder="Buscar por nome ou código..." value={list.input} onChange={list.setInput} />
         <Button type="submit">Buscar</Button>
       </form>
-      <nav className="op-tabs" aria-label="Visualização dos produtos">
-        <button type="button" aria-pressed={!archived} onClick={() => setArchivedView(false)}>Ativos</button>
-        <button type="button" aria-pressed={archived} onClick={() => setArchivedView(true)}>Arquivados</button>
-      </nav>
+      <QueryTabs
+        label="Visualização dos produtos"
+        param="archived"
+        defaultValue="false"
+        design="secondary"
+        clearParams={['page']}
+        tabs={[
+          { value: 'false', label: 'Ativos' },
+          { value: 'true', label: 'Arquivados' },
+        ]}
+      />
       <Status loading={Boolean(list.loading && !list.stale)} loadingMessage="Carregando produtos..." error={list.error}
         retry={list.reload} stale={list.stale}
         staleMessage="A lista anterior permanece visível enquanto os produtos são atualizados." />
@@ -117,8 +119,6 @@ export function ProductList() {
     </div>
     {action && <Dialog title={action.kind === 'archive' ? 'Arquivar produto' : 'Restaurar produto'}
       onClose={() => setAction(undefined)} busy={form.busy}>
-      <p>{action.kind === 'archive' ? `Deseja arquivar ${action.row.name}?` : `Deseja restaurar ${action.row.name}?`}</p>
-      <p className="op-muted">O histórico e a composição serão preservados.</p>
       {action.loading ? <Status loading loadingMessage="Verificando se o produto pode ser restaurado..." /> : action.error ? <><Status error={action.error} />
         {action.retryCheck && <Button onClick={() => void requestAction(action.row, action.kind)}>Verificar novamente</Button>}
         {action.kind === 'restore' && <Link className="op-button op-secondary" to={listPath + '/' + action.row.id} state={{ returnTo }}>Editar produto</Link>}

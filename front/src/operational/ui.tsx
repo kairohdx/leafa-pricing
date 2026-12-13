@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
-import { UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom'
+import { UNSAFE_DataRouterContext, useBlocker, useSearchParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, Copy, LoaderCircle, X } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { ApiError } from '../api/client'
@@ -363,3 +363,57 @@ export function GuardChanges({ dirty }: { dirty: boolean }) {
   }, [dirty])
   return router ? <RouteGuard dirty={dirty} /> : null
 }
+
+type QueryTab = {
+  value: string
+  label: string
+}
+
+type QueryTabsProps = {
+  label: string
+  param: string
+  defaultValue: string
+  tabs: QueryTab[]
+  design?: 'primary' | 'secondary'
+  clearParams?: string[]
+}
+
+export function QueryTabs({
+  label,
+  param,
+  defaultValue,
+  tabs,
+  design = 'primary',
+  clearParams = [],
+}: QueryTabsProps) {
+  const [params, setParams] = useSearchParams()
+  const activeValue = params.get(param) ?? defaultValue
+
+  function selectTab(value: string) {
+    const next = new URLSearchParams(params)
+    next.set(param, value)
+
+    for (const key of clearParams) {
+      next.delete(key)
+    }
+
+    setParams(next)
+  }
+
+  return (
+    <nav
+      className={`op-tabs op-tabs-${design}`}
+      aria-label={label}
+    >
+      {tabs.map((tab) => (
+        <button
+          key={tab.value}
+          type="button"
+          aria-current={activeValue === tab.value ? 'page' : undefined}
+          onClick={() => selectTab(tab.value)}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </nav>
+  )}

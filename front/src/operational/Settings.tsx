@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Plus } from 'lucide-react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { ApiError } from '../api/client'
 import { useFormAction } from '../api/hooks'
@@ -11,6 +11,7 @@ import { RuleDrawer } from './RuleEditor'
 import { Button, CurrencyInput, Dialog, Pager, PercentageInput, Status, TextInput, canonicalDecimal, useQuery, type Page } from './ui'
 import { requestBody, type Band, type Expense, type FeeProfile } from './simulation'
 import { ImpactConfirm, type ImpactSnapshot } from './ImpactConfirm'
+import { QueryTabs } from './ui'
 
 const tabs = [
   ['taxas', 'Taxas de venda'], ['regras', 'Regras de preço'], ['simulacoes', 'Simulações'],
@@ -275,8 +276,12 @@ export function Settings() {
   const active = tabs.find(([key]) => key === params.get('aba'))?.[0] || 'taxas'
   return <div className="op-settings">
     <header className="op-heading"><h1>Configurações</h1></header>
-    <nav className="op-tabs" aria-label="Configurações operacionais">{tabs.map(([key, label]) =>
-      <Link to={'?aba=' + key} key={key} aria-current={active === key ? 'page' : undefined}>{label}</Link>)}</nav>
+    <QueryTabs
+      label="Configurações operacionais"
+      param="aba"
+      defaultValue="taxas"
+      tabs={tabs.map(([value, label]) => ({ value, label }))}
+    />
     {active === 'taxas' && <FeesSettings />}
     {active === 'regras' && <RulesSettings />}
     {active === 'simulacoes' && <SimulationSettings />}
