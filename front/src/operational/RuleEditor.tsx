@@ -13,7 +13,7 @@ import {
 } from '../pages/trading/PricingCalculator'
 import type { Rule, RuleConfiguration, StrategyKey } from '../pages/trading/types'
 import { operationalStrategies, roundingDescription, strategyDescription, strategyExample, strategyFieldLabel } from './strategies'
-import { Button, CurrencyInput, Drawer, LayerCancel, PercentageInput, QuantityInput, SelectInput, Status, TextArea, TextInput } from './ui'
+import { Button, CurrencyInput, Dialog, Drawer, LayerCancel, PercentageInput, QuantityInput, SelectInput, Status, TextArea, TextInput } from './ui'
 import { ImpactConfirm, type ImpactSnapshot } from './ImpactConfirm'
 
 export type RuleDraft = RuleConfiguration
@@ -119,9 +119,13 @@ export function RuleDrawer({ item, onClose, onSaved, adding }: { item?: Rule; on
     await persist()
   }
   const errors = { ...form.fields, ...invalid }
-  return <Drawer title={impact && item ? 'Confirmar alteração da regra' : item ? 'Editar regra de preço' : 'Nova regra de preço'} onClose={onClose} busy={form.busy}
-    dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
-    {!(impact && item) && <form className="op-form" onSubmit={submit}>
+  const dirty = JSON.stringify(initial) !== JSON.stringify(draft)
+  if (impact && item) return <Dialog title="Confirmar alteração da regra" onClose={onClose} busy={form.busy} dirty={dirty}>
+    <ImpactConfirm snapshot={impact} subject="Esta alteração" busy={form.busy}
+      onCancel={() => setImpact(undefined)} onConfirm={() => { void persist(impact.revision).then(saved => { if (saved) setImpact(undefined) }) }} />
+  </Dialog>
+  return <Drawer title={item ? 'Editar regra de preço' : 'Nova regra de preço'} onClose={onClose} busy={form.busy} dirty={dirty}>
+    <form className="op-form" onSubmit={submit}>
       <fieldset disabled={form.busy || impactBusy}>
       {adding && <p className="op-muted">A regra ficará disponível para outros produtos também.</p>}
       <TextInput label="Nome da regra" required maxLength={180} value={draft.name}
@@ -137,8 +141,6 @@ export function RuleDrawer({ item, onClose, onSaved, adding }: { item?: Rule; on
         {form.busy ? 'Salvando...' : adding ? 'Salvar e selecionar' : item ? 'Salvar alterações' : 'Salvar regra'}
       </Button></div>
       </fieldset>
-    </form>}
-    {impact && item && <ImpactConfirm snapshot={impact} subject="Esta alteração" busy={form.busy}
-      onCancel={() => setImpact(undefined)} onConfirm={() => { void persist(impact.revision).then(saved => { if (saved) setImpact(undefined) }) }} />}
+    </form>
   </Drawer>
 }

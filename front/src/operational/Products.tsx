@@ -11,6 +11,7 @@ import { usePreferences } from './preferences'
 import { RuleDrawer, type Rule } from './RuleEditor'
 import { configurationRows } from '../pages/trading/PricingCalculator'
 import { MaterialDrawer, StageDrawer } from './Supplies'
+import { DependencyDrawer } from './ImpactConfirm'
 import { strategyDescription, strategyFieldLabel, strategyName } from './strategies'
 import { Button, Dialog, GuardChanges, Pager, PercentageInput, QuantityInput, SearchInput, SkuInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery, QueryTabs  } from './ui'
 
@@ -33,6 +34,7 @@ export function ProductList() {
   const initialPage = Math.max(1, Number(params.get('page')) || 1)
   const list = useList<ListedProduct>('/operational/products?archived=' + archived, initialSearch, initialPage)
   const [action, setAction] = useState<{ kind: 'archive' | 'restore'; row: ListedProduct; loading?: boolean; error?: string; retryCheck?: boolean; blocked?: { total: number; items: { id: string; name: string; type_name: string; state: string }[] } }>()
+  const [showBlockedDependencies, setShowBlockedDependencies] = useState(false)
   const [message, setMessage] = useState(state?.message ?? '')
   const form = useFormAction()
   const admin = identity?.user.role === 'admin'
@@ -123,7 +125,9 @@ export function ProductList() {
         <p>Não é possível restaurar o produto. {action.blocked.total} {action.blocked.total === 1 ? 'dependência arquivada impede' : 'dependências arquivadas impedem'} a restauração:</p>
         <ul>{action.blocked.items.slice(0, 3).map(item => <li key={item.id}><strong>{item.name}</strong><small>{item.type_name} · {item.state}</small></li>)}</ul>
         <p className="op-muted">Restaure as dependências ou remova seus vínculos no produto antes de continuar.</p>
-        {action.blocked.total > 3 && <Link to={`/operacao/dependencias/archived_product/${action.row.id}`} state={{ returnTo }}>Consultar todas as dependências</Link>}
+        <Button className="op-impact-trigger" onClick={() => setShowBlockedDependencies(true)}>
+          Listar dependências arquivadas ({action.blocked.total})
+        </Button>
         <Link className="op-button op-secondary" to={listPath + '/' + action.row.id} state={{ returnTo }}>Editar produto</Link>
       </section> : <><p>{action.kind === 'archive' ? `Deseja arquivar ${action.row.name}?` : `Deseja restaurar ${action.row.name}?`}</p>
         <p className="op-muted">O histórico e a composição serão preservados.</p></>}
@@ -138,6 +142,9 @@ export function ProductList() {
         </Button>}
       </div>
     </Dialog>}
+    {showBlockedDependencies && action?.blocked && <DependencyDrawer title="Dependências arquivadas" total={action.blocked.total}
+      pathFor={(page, search) => `/dependencies/archived_product/${action.row.id}?${new URLSearchParams({ page: String(page), page_size: '20', search })}`}
+      onClose={() => setShowBlockedDependencies(false)} />}
   </>
 }
 

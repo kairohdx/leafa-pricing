@@ -181,6 +181,28 @@ def test_sku_availability_is_tenant_scoped_active_only_and_excludes_current_prod
     assert client.get(path, headers=admin).json() == {"available": True}
 
 
+def test_archived_product_can_take_active_sku_but_restore_still_rejects_conflict(catalog):
+    client, admin, _ = catalog
+    data = composition(client, admin)
+    active = client.post("/operational/products", headers=admin, json=data)
+    archived = client.post("/operational/products", headers=admin, json=data | {
+        "name": "Produto arquivado", "sku": "SKU-ANTIGO",
+    })
+    assert active.status_code == archived.status_code == 201
+
+    archived_id = archived.json()["id"]
+    assert client.post(f"/products/{archived_id}/archive", headers=admin).status_code == 200
+    edited = client.put(f"/operational/products/{archived_id}", headers=admin, json=data | {
+        "name": "Produto arquivado", "sku": active.json()["sku"],
+    })
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["sku"] == active.json()["sku"]
+
+    restored = client.post(f"/products/{archived_id}/restore", headers=admin)
+    assert restored.status_code == 409
+    assert restored.json()["details"]["type"] == "sku_in_use"
+
+
 def test_usage_counts_preview_and_removal_preserve_history(catalog):
     client, admin, other = catalog
     data = composition(client, admin)

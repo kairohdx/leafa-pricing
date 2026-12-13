@@ -60,7 +60,8 @@ def list_dependents(kind: str, entity_id: UUID, db: Database, auth: CurrentAuth,
     entity = get_tenant_record(db, model, entity_id, auth)
     query = active_product_query(auth.company_id, kind, entity.id)
     if search:
-        query = query.where(Product.name.icontains(search, autoescape=True))
+        query = query.where(Product.name.icontains(search, autoescape=True)
+                            | Product.sku.icontains(search, autoescape=True))
     total = db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0
     rows = db.execute(query.offset(params.offset).limit(params.page_size))
     items = [{"id": str(row.id), "name": row.name, "href": f"/operacao/produtos/{row.id}"} for row in rows]

@@ -8,7 +8,7 @@ import type { Unit } from '../pages/catalog/types'
 import { UnitField, useList, useUnits, type OperationalMaterial, type OperationalStage } from './catalog'
 import { usePreferences } from './preferences'
 import { Button, CurrencyInput, Dialog, Drawer, LayerCancel, Pager, QuantityInput, SearchInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery } from './ui'
-import { ImpactConfirm, type ImpactSnapshot } from './ImpactConfirm'
+import { DependencyDrawer, ImpactConfirm, type ImpactSnapshot } from './ImpactConfirm'
 import { QueryTabs } from './ui'
 
 const quantityOptions = { scale: 6, max: '9223372036854.775807', allowZero: false }
@@ -64,11 +64,13 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
       finally { setImpactLoading(false) }
     } else await save()
   }
-  return <Drawer title={impact && confirm ? 'Confirmar alteração do material' : item ? 'Editar material' : 'Novo material'} onClose={onClose} busy={form.busy}
-    dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
-    {confirm && impact ? <ImpactConfirm snapshot={impact} subject="A alteração do custo do material" busy={form.busy}
+  const dirty = JSON.stringify(initial) !== JSON.stringify(draft)
+  if (confirm && impact) return <Dialog title="Confirmar alteração do material" onClose={onClose} busy={form.busy} dirty={dirty}>
+    <ImpactConfirm snapshot={impact} subject="A alteração do custo do material" busy={form.busy}
       onCancel={() => { setConfirm(false); setImpact(undefined) }}
-      onConfirm={() => { void save(impact.revision).then(saved => { if (saved) { setConfirm(false); setImpact(undefined) } }) }} /> : <>
+      onConfirm={() => { void save(impact.revision).then(saved => { if (saved) { setConfirm(false); setImpact(undefined) } }) }} />
+  </Dialog>
+  return <Drawer title={item ? 'Editar material' : 'Novo material'} onClose={onClose} busy={form.busy} dirty={dirty}>
     <form className="op-form" noValidate onSubmit={submit}>
       <fieldset disabled={form.busy || impactLoading}>
       {adding && <p>O material ficará disponível para outros produtos também.</p>}
@@ -109,7 +111,6 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
       </div>
       </fieldset>
     </form>
-    </>}
   </Drawer>
 }
 
@@ -146,11 +147,14 @@ export function StageDrawer({ item, adding, onClose, onSaved }: DrawerProps<Oper
       finally { setImpactLoading(false) }
     } else await save()
   }
-  return <Drawer title={impact && confirm ? 'Confirmar alteração da etapa' : item ? 'Editar etapa de produção' : 'Nova etapa de produção'} onClose={onClose} busy={form.busy}
-    dirty={JSON.stringify(initial) !== JSON.stringify(draft)}>
-    {confirm && impact ? <ImpactConfirm snapshot={impact} subject="A alteração do custo da etapa" busy={form.busy}
+  const dirty = JSON.stringify(initial) !== JSON.stringify(draft)
+  if (confirm && impact) return <Dialog title="Confirmar alteração da etapa" onClose={onClose} busy={form.busy} dirty={dirty}>
+    <ImpactConfirm snapshot={impact} subject="A alteração do custo da etapa" busy={form.busy}
       onCancel={() => { setConfirm(false); setImpact(undefined) }}
-      onConfirm={() => { void save(impact.revision).then(saved => { if (saved) { setConfirm(false); setImpact(undefined) } }) }} /> : <>
+      onConfirm={() => { void save(impact.revision).then(saved => { if (saved) { setConfirm(false); setImpact(undefined) } }) }} />
+  </Dialog>
+  return <Drawer title={item ? 'Editar etapa de produção' : 'Nova etapa de produção'} onClose={onClose} busy={form.busy}
+    dirty={dirty}>
     <form className="op-form" noValidate onSubmit={submit}>
       <fieldset disabled={form.busy || impactLoading}>
       {adding && <p>A etapa ficará disponível para outros produtos também.</p>}
@@ -172,7 +176,6 @@ export function StageDrawer({ item, adding, onClose, onSaved }: DrawerProps<Oper
       </div>
       </fieldset>
     </form>
-    </>}
   </Drawer>
 }
 
@@ -264,7 +267,10 @@ function Materials() {
       {units.data && <MaterialDrawer item={drawer === 'new' ? undefined : drawer} units={units.data}
         onClose={() => setDrawer(null)} onSaved={() => { setMessage(drawer === 'new' ? 'Material cadastrado.' : 'Alterações salvas.'); setDrawer(null); list.reload() }} />}</>}
     {action && <Dialog title={action.archive ? 'Arquivar material' : 'Restaurar material'} onClose={() => setAction(undefined)} busy={form.busy || Boolean(action.loading)}>
-      {action.loading ? <Status loading loadingMessage="Consultando produtos ativos relacionados..." /> : action.impact?.total ? <DependencyNotice snapshot={action.impact} subject={`Não é possível arquivar ${action.item.name}`} /> : <><p>Deseja {action.archive ? 'arquivar' : 'restaurar'} {action.item.name}?</p><p className="op-muted">O histórico será preservado.</p></>}
+      {action.loading ? <Status loading loadingMessage="Consultando produtos ativos relacionados..." /> : action.impact?.total ? <DependencyNotice snapshot={action.impact} subject={`Não é possível arquivar ${action.item.name}`} onArchiveItem={async () => {
+        const impact = await api<ImpactSnapshot>(`/dependencies/impact/material/${action.item.id}`)
+        setAction(current => current?.item.id === action.item.id ? { ...current, impact } : current)
+      }} /> : <><p>Deseja {action.archive ? 'arquivar' : 'restaurar'} {action.item.name}?</p><p className="op-muted">O histórico será preservado.</p></>}
       <Status error={action.error || form.error} />
       <div className="op-actions op-actions-end"><Button disabled={form.busy || Boolean(action.loading)} onClick={() => setAction(undefined)}>Cancelar</Button>
         {(!action.loading && !action.error && !action.impact?.total) && <Button tone={action.archive ? 'danger' : 'primary'} disabled={form.busy} onClick={() => void form.run(async () => {
@@ -277,14 +283,18 @@ function Materials() {
   </div>
 }
 
-function DependencyNotice({ snapshot, subject }: { snapshot: ImpactSnapshot; subject: string }) {
+function DependencyNotice({ snapshot, subject, onArchiveItem }: { snapshot: ImpactSnapshot; subject: string; onArchiveItem?: (item: { id: string; name: string }) => Promise<void> | void }) {
+  const [showProducts, setShowProducts] = useState(false)
+  const pathFor = (page: number, search: string) => {
+    if (!snapshot.entity_type || !snapshot.entity_id) return null
+    const query = new URLSearchParams({ page: String(page), page_size: '20', search })
+    return `/dependencies/${snapshot.entity_type}/${snapshot.entity_id}?${query}`
+  }
   return <section className="op-dependency-notice" aria-live="polite">
     <p>{subject}. {snapshot.total} {snapshot.total === 1 ? 'produto ativo está vinculado' : 'produtos ativos estão vinculados'}.</p>
-    <ul>{snapshot.items.slice(0, 3).map(item => <li key={item.id}>{item.name}</li>)}</ul>
-    {snapshot.total > 3 && snapshot.entity_type && snapshot.entity_id && <Link className="op-related-link" to={`/operacao/dependencias/${snapshot.entity_type}/${snapshot.entity_id}`}>
-      Consultar todos os produtos relacionados
-    </Link>}
+    {snapshot.total > 0 && <Button className="op-impact-trigger" onClick={() => setShowProducts(true)}>Listar produtos relacionados ({snapshot.total})</Button>}
     <p className="op-muted">Edite ou arquive os produtos relacionados antes de arquivar este cadastro.</p>
+    {showProducts && <DependencyDrawer title="Produtos relacionados" total={snapshot.total} pathFor={pathFor} onClose={() => setShowProducts(false)} onArchiveItem={onArchiveItem} />}
   </section>
 }
 
@@ -344,7 +354,10 @@ function Stages() {
     {action && <Dialog title={action.archive ? 'Arquivar etapa de produção' : 'Restaurar etapa de produção'} onClose={() => setAction(undefined)} busy={form.busy || Boolean(action.loading)}>
       {action.loading ? <Status loading loadingMessage="Consultando produtos ativos relacionados..." />
         : action.error ? <Status error={action.error} />
-          : action.impact?.total ? <DependencyNotice snapshot={action.impact} subject={`Não é possível arquivar ${action.item.name}`} />
+          : action.impact?.total ? <DependencyNotice snapshot={action.impact} subject={`Não é possível arquivar ${action.item.name}`} onArchiveItem={async () => {
+        const impact = await api<ImpactSnapshot>(`/dependencies/impact/production_stage/${action.item.id}`)
+        setAction(current => current?.item.id === action.item.id ? { ...current, impact } : current)
+      }} />
             : <><p>Deseja {action.archive ? 'arquivar' : 'restaurar'} a etapa {action.item.name}?</p><p className="op-muted">O histórico será preservado.</p></>}
       <Status error={form.error} />
       <div className="op-actions op-actions-end"><Button onClick={() => setAction(undefined)} disabled={form.busy || Boolean(action.loading)}>Cancelar</Button>
