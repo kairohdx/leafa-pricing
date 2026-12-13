@@ -7,7 +7,7 @@ import { useFormAction } from '../api/hooks'
 import type { Unit } from '../pages/catalog/types'
 import { UnitField, useList, useUnits, type OperationalMaterial, type OperationalStage } from './catalog'
 import { usePreferences } from './preferences'
-import { Button, CurrencyInput, Dialog, Drawer, LayerCancel, Pager, QuantityInput, SearchInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery } from './ui'
+import { Button, CurrencyInput, Dialog, Drawer, LayerCancel, Pager, QuantityInput, ResultMessage, SearchInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery } from './ui'
 import { DependencyDrawer, ImpactConfirm, type ImpactSnapshot } from './ImpactConfirm'
 import { QueryTabs } from './ui'
 
@@ -66,7 +66,7 @@ export function MaterialDrawer({ item, adding, onClose, onSaved, units }: Drawer
   }
   const dirty = JSON.stringify(initial) !== JSON.stringify(draft)
   if (confirm && impact) return <Dialog title="Confirmar alteração do material" onClose={onClose} busy={form.busy} dirty={dirty}>
-    <ImpactConfirm snapshot={impact} subject="A alteração do custo do material" busy={form.busy}
+    <ImpactConfirm snapshot={impact} subject="A alteração do custo do material" busy={form.busy} error={form.error}
       onCancel={() => { setConfirm(false); setImpact(undefined) }}
       onConfirm={() => { void save(impact.revision).then(saved => { if (saved) { setConfirm(false); setImpact(undefined) } }) }} />
   </Dialog>
@@ -149,7 +149,7 @@ export function StageDrawer({ item, adding, onClose, onSaved }: DrawerProps<Oper
   }
   const dirty = JSON.stringify(initial) !== JSON.stringify(draft)
   if (confirm && impact) return <Dialog title="Confirmar alteração da etapa" onClose={onClose} busy={form.busy} dirty={dirty}>
-    <ImpactConfirm snapshot={impact} subject="A alteração do custo da etapa" busy={form.busy}
+    <ImpactConfirm snapshot={impact} subject="A alteração do custo da etapa" busy={form.busy} error={form.error}
       onCancel={() => { setConfirm(false); setImpact(undefined) }}
       onConfirm={() => { void save(impact.revision).then(saved => { if (saved) { setConfirm(false); setImpact(undefined) } }) }} />
   </Dialog>
@@ -231,7 +231,6 @@ function Materials() {
       setAction({ item, archive, loading: false, error: 'Não foi possível consultar os produtos afetados. Tente novamente.' })
     }
   }
-  function showList(value: boolean) { const next = new URLSearchParams(params); next.set('archived', String(value)); next.delete('page'); setParams(next) }
   function searchList(event: FormEvent) {
     list.onSubmit(event)
     const next = new URLSearchParams(params); if (list.input.trim()) next.set('search', list.input.trim()); else next.delete('search'); next.delete('page'); setParams(next)
@@ -252,7 +251,7 @@ function Materials() {
     />
     <Status loading={Boolean(list.loading && !list.stale)} error={list.error} retry={list.reload} stale={list.stale}
       staleMessage="A lista anterior permanece visível enquanto os materiais são atualizados." message={list.loading ? 'Carregando materiais...' : undefined} />
-    {message && <Status message={message} />}
+    <ResultMessage message={message} onExpire={setMessage} />
     {list.data && <>{list.data.items.length ? <div className="op-table-wrap"><table className="op-table"><thead><tr>
       <th scope="col">Material</th><th scope="col">Valor da compra</th><th scope="col">Quantidade comprada</th>
       <th scope="col">Custo por unidade</th><th scope="col">Produtos ativos</th>{admin && <th scope="col">Ações</th>}
@@ -276,7 +275,7 @@ function Materials() {
         {(!action.loading && !action.error && !action.impact?.total) && <Button tone={action.archive ? 'danger' : 'primary'} disabled={form.busy} onClick={() => void form.run(async () => {
           await api(`/materials/${action.item.id}/${action.archive ? 'archive' : 'restore'}`, { method: 'POST' })
           setAction(undefined); setMessage(action.archive ? 'Material arquivado.' : 'Material restaurado.')
-          showList(action.archive); list.reload()
+          list.reload()
         })}>{action.archive ? 'Arquivar' : 'Restaurar'}</Button>}
       </div>
     </Dialog>}
@@ -309,7 +308,6 @@ function Stages() {
   const [action, setAction] = useState<{ item: OperationalStage; archive: boolean; impact?: ImpactSnapshot; loading?: boolean; error?: string }>()
   const [message, setMessage] = useState('')
   const form = useFormAction()
-  function showList(value: boolean) { const next = new URLSearchParams(params); next.set('archived', String(value)); next.delete('page'); setParams(next) }
   function searchList(event: FormEvent) {
     list.onSubmit(event)
     const next = new URLSearchParams(params); if (list.input.trim()) next.set('search', list.input.trim()); else next.delete('search'); next.delete('page'); setParams(next)
@@ -336,7 +334,7 @@ function Stages() {
     />
     <Status loading={Boolean(list.loading && !list.stale)} error={list.error} retry={list.reload} stale={list.stale}
       staleMessage="A lista anterior permanece visível enquanto as etapas são atualizadas." message={list.loading ? 'Carregando etapas...' : undefined} />
-    {message && <Status message={message} />}
+    <ResultMessage message={message} onExpire={setMessage} />
     {list.data && <>{list.data.items.length ? <div className="op-table-wrap"><table className="op-table"><thead><tr>
       <th scope="col">Etapa</th><th scope="col">Custo por unidade</th><th scope="col">Produtos</th>{admin && <th scope="col">Ações</th>}
     </tr></thead><tbody>{list.data.items.map(item => <tr key={item.id}>
@@ -363,7 +361,7 @@ function Stages() {
       <div className="op-actions op-actions-end"><Button onClick={() => setAction(undefined)} disabled={form.busy || Boolean(action.loading)}>Cancelar</Button>
         {!action.loading && !action.error && !action.impact?.total && <Button tone={action.archive ? 'danger' : 'primary'} disabled={form.busy} onClick={() => void form.run(async () => {
           await api('/production-stages/' + action.item.id + (action.archive ? '/archive' : '/restore'), { method: 'POST' })
-          setAction(undefined); setMessage(action.archive ? 'Etapa arquivada.' : 'Etapa restaurada.'); showList(action.archive); list.reload()
+          setAction(undefined); setMessage(action.archive ? 'Etapa arquivada.' : 'Etapa restaurada.'); list.reload()
         })}>{action.archive ? 'Arquivar' : 'Restaurar'}</Button>}
       </div>
     </Dialog>}

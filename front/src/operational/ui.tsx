@@ -291,6 +291,22 @@ export function Status({ loading, error, retry, message, loadingMessage, stale, 
   return message ? <p role="status">{message}</p> : null
 }
 
+export function ResultMessage({ message, onExpire }: { message?: string; onExpire?: (message: string) => void }) {
+  const [visible, setVisible] = useState(Boolean(message))
+  useEffect(() => {
+    if (!message) { setVisible(false); return }
+    setVisible(true)
+    const timeout = window.setTimeout(() => {
+      setVisible(false)
+      onExpire?.('')
+    }, 4000)
+    return () => window.clearTimeout(timeout)
+  }, [message, onExpire])
+  return <p className="op-result-success" role="status" aria-hidden={!visible}>
+    {visible ? message : '\u00a0'}
+  </p>
+}
+
 export function LoadingSpinner() {
   return <LoaderCircle className="op-loading-spinner" size={20} strokeWidth={2.5} aria-hidden="true" />
 }

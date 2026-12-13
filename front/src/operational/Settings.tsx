@@ -181,7 +181,7 @@ function FeesForm({ initial, onSaved }: { initial?: FeeProfile; onSaved: (profil
     </fieldset>
     {admin && <div className="op-actions"><Button tone="primary" type="submit" disabled={form.busy || impactLoading}>{form.busy ? 'Salvando...' : 'Salvar taxas'}</Button></div>}
     {impact && pendingBody && <Dialog title="Conferir impacto das taxas" onClose={() => { setImpact(undefined); setPendingBody(undefined) }} busy={form.busy}>
-      <ImpactConfirm snapshot={impact} subject="A alteração das taxas" busy={form.busy}
+      <ImpactConfirm snapshot={impact} subject="A alteração das taxas" busy={form.busy} error={form.error}
         onCancel={() => { setImpact(undefined); setPendingBody(undefined) }}
         onConfirm={() => { void persist(pendingBody, impact.revision).then(saved => { if (saved) { setImpact(undefined); setPendingBody(undefined) } }) }} />
     </Dialog>}

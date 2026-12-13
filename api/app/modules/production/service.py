@@ -7,8 +7,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.dependencies import get_tenant_record, tenant_statement
 from app.core.tenant_write import lock_company
-from app.core.data_dependencies import impact_snapshot
-from app.core.data_dependencies import active_product_summary, dependency_conflict
+from app.core.data_dependencies import active_product_summary, dependency_conflict, require_impact_revision
 from app.db.pagination import paginate
 from app.db.types import utc_now
 from app.modules.audit.models import AuditEvent
@@ -57,12 +56,9 @@ def edit_stage(db, auth, stage_id, data, request_id):
     lock_company(db, auth.company_id)
     record = get_tenant_record(db, ProductionStage, stage_id, auth)
     values = data.model_dump(exclude_unset=True, exclude={"expected_impact_revision"})
-    if "cost_per_unit" in values:
-        total, _, revision = impact_snapshot(db, auth.company_id, "production_stage", record.id)
-        if total and data.expected_impact_revision is None:
-            raise HTTPException(409, "Confira os produtos afetados antes de salvar a alteração da etapa.")
-        if data.expected_impact_revision is not None and revision != data.expected_impact_revision:
-            raise HTTPException(409, "Os produtos relacionados mudaram desde a conferência. Confira o impacto atualizado antes de salvar.")
+    cost_change = "cost_per_unit" in values and record.cost_per_unit != values["cost_per_unit"]
+    if cost_change:
+        require_impact_revision(db, auth.company_id, "production_stage", record.id, data.expected_impact_revision)
     changes = {}
     for field, value in values.items():
         before = getattr(record, field)

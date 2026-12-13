@@ -121,7 +121,7 @@ export function RuleDrawer({ item, onClose, onSaved, adding }: { item?: Rule; on
   const errors = { ...form.fields, ...invalid }
   const dirty = JSON.stringify(initial) !== JSON.stringify(draft)
   if (impact && item) return <Dialog title="Confirmar alteração da regra" onClose={onClose} busy={form.busy} dirty={dirty}>
-    <ImpactConfirm snapshot={impact} subject="Esta alteração" busy={form.busy}
+    <ImpactConfirm snapshot={impact} subject="Esta alteração" busy={form.busy} error={form.error}
       onCancel={() => setImpact(undefined)} onConfirm={() => { void persist(impact.revision).then(saved => { if (saved) setImpact(undefined) }) }} />
   </Dialog>
   return <Drawer title={item ? 'Editar regra de preço' : 'Nova regra de preço'} onClose={onClose} busy={form.busy} dirty={dirty}>

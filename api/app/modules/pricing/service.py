@@ -4,7 +4,7 @@ from fastapi import HTTPException
 
 from app.core.dependencies import get_tenant_record, tenant_statement
 from app.core.tenant_write import lock_company
-from app.core.data_dependencies import active_product_summary, dependency_conflict, impact_snapshot
+from app.core.data_dependencies import active_product_summary, dependency_conflict, require_impact_revision
 from app.db.pagination import paginate
 from app.db.types import utc_now
 from app.modules.audit.models import AuditEvent
@@ -86,21 +86,20 @@ def edit(db, auth, rule_id, data, request_id):
     if data.expected_version != rule.version:
         raise HTTPException(409, "Rule changed; reload it before editing.")
     values = data.model_dump(exclude_unset=True, exclude={"expected_version", "expected_impact_revision"})
-    operational_change = any(field in values for field in ("strategy_key", "parameters"))
-    if operational_change:
-        total, _, revision = impact_snapshot(db, auth.company_id, "pricing_rule", rule.id)
-        if total and data.expected_impact_revision is None:
-            raise HTTPException(409, "Confira os produtos afetados antes de salvar a alteração da regra.")
-        if data.expected_impact_revision is not None and revision != data.expected_impact_revision:
-            raise HTTPException(409, "Os produtos relacionados mudaram desde a conferência. Confira o impacto atualizado antes de salvar.")
-    if rule.archived_at is not None and values.get("is_default") is True:
-        raise HTTPException(409, "Restaure a regra antes de defini-la como padrão.")
     if "strategy_key" in values or "parameters" in values:
         parameters = validate_rule(
             values.get("strategy_key", rule.strategy_key),
             values.get("parameters", rule.parameters),
         )
         values["parameters"] = serialize_strategy_parameters(parameters)
+    operational_change = (
+        values.get("strategy_key", rule.strategy_key) != rule.strategy_key
+        or values.get("parameters", rule.parameters) != rule.parameters
+    )
+    if operational_change:
+        require_impact_revision(db, auth.company_id, "pricing_rule", rule.id, data.expected_impact_revision)
+    if rule.archived_at is not None and values.get("is_default") is True:
+        raise HTTPException(409, "Restaure a regra antes de defini-la como padrão.")
     if values.get("is_default") is True and not rule.is_default:
         clear_other_default(db, auth, rule, request_id)
     changes = {}

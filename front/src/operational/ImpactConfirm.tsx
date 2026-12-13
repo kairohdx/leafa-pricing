@@ -145,8 +145,8 @@ function ArchiveDependencyButton({ item, onArchived }: { item: DependencyItem; o
   </>
 }
 
-export function ImpactConfirm({ snapshot, subject, busy, onCancel, onConfirm }: {
-  snapshot: ImpactSnapshot; subject: string; busy: boolean; onCancel: () => void; onConfirm: () => void
+export function ImpactConfirm({ snapshot, subject, busy, error, onCancel, onConfirm }: {
+  snapshot: ImpactSnapshot; subject: string; busy: boolean; error?: string; onCancel: () => void; onConfirm: () => void
 }) {
   const [showProducts, setShowProducts] = useState(false)
   const pathFor = (page: number, search: string) => impactProductsPath(snapshot, page, search)
@@ -158,6 +158,7 @@ export function ImpactConfirm({ snapshot, subject, busy, onCancel, onConfirm }: 
       </Button>}
       <p className="op-muted">Ao salvar, o cálculo dos produtos afetados será atualizado.</p>
     </div>
+    <Status error={error} />
     <div className="op-actions op-actions-end"><Button onClick={onCancel} disabled={busy}>Voltar ao formulário</Button>
       <Button tone="primary" onClick={onConfirm} disabled={busy}>{busy ? 'Salvando…' : 'Confirmar e salvar'}</Button></div>
     {showProducts && <DependencyDrawer title="Produtos relacionados" total={snapshot.total} pathFor={pathFor} onClose={() => setShowProducts(false)} />}

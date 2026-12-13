@@ -1,5 +1,5 @@
 export type FieldError = { field: string; code: string }
-export type ApiErrorDetails = { type?: string; total?: number; entity_type?: string; entity_id?: string; entity_name?: string; items?: { id: string; name: string; href?: string; type?: string; type_name?: string; state?: string }[] }
+export type ApiErrorDetails = { type?: string; total?: number; revision?: string; entity_type?: string; entity_id?: string; entity_name?: string; items?: { id: string; name: string; href?: string; type?: string; type_name?: string; state?: string }[] }
 
 export class ApiError extends Error {
   constructor(public status: number, public fields: FieldError[] = [], public requestId?: string, detail?: string, public details?: ApiErrorDetails, public code?: string) {

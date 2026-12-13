@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.core.dependencies import get_tenant_record, tenant_statement
 from app.core.tenant_write import lock_company
-from app.core.data_dependencies import active_product_summary, dependency_conflict, impact_snapshot
+from app.core.data_dependencies import active_product_summary, dependency_conflict, require_impact_revision
 from app.db.pagination import paginate
 from app.db.types import utc_now
 from app.modules.audit.models import AuditEvent
@@ -66,13 +66,10 @@ def edit_material(db, auth, record_id, data, request_id):
     lock_company(db, auth.company_id)
     record = get_tenant_record(db, Material, record_id, auth)
     values = data.model_dump(exclude_unset=True, exclude={"expected_impact_revision"})
-    cost_change = any(field in values for field in ("purchase_cost", "purchase_quantity", "purchase_unit_code"))
+    cost_change = any(field in values and getattr(record, field) != values[field]
+                      for field in ("purchase_cost", "purchase_quantity", "purchase_unit_code"))
     if cost_change:
-        total, _, revision = impact_snapshot(db, auth.company_id, "material", record.id)
-        if total and data.expected_impact_revision is None:
-            raise HTTPException(409, "Confira os produtos afetados antes de salvar a alteração do material.")
-        if data.expected_impact_revision is not None and revision != data.expected_impact_revision:
-            raise HTTPException(409, "Os produtos relacionados mudaram desde a conferência. Confira o impacto atualizado antes de salvar.")
+        require_impact_revision(db, auth.company_id, "material", record.id, data.expected_impact_revision)
     if data.purchase_unit_code is not None:
         # Never reinterpret the dimension of an existing material or its history.
         compatible(db, record.purchase_unit_code, data.purchase_unit_code)

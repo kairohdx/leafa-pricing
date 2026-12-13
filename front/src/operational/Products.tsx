@@ -13,7 +13,7 @@ import { configurationRows } from '../pages/trading/PricingCalculator'
 import { MaterialDrawer, StageDrawer } from './Supplies'
 import { DependencyDrawer } from './ImpactConfirm'
 import { strategyDescription, strategyFieldLabel, strategyName } from './strategies'
-import { Button, Dialog, GuardChanges, Pager, PercentageInput, QuantityInput, SearchInput, SkuInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery, QueryTabs  } from './ui'
+import { Button, Dialog, GuardChanges, Pager, PercentageInput, QuantityInput, ResultMessage, SearchInput, SkuInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery, QueryTabs  } from './ui'
 
 const listPath = '/operacao/produtos'
 const quantityOptions = { scale: 6, max: '9223372036854.775807', allowZero: false }
@@ -101,7 +101,7 @@ export function ProductList() {
       <Status loading={Boolean(list.loading && !list.stale)} loadingMessage="Carregando produtos..." error={list.error}
         retry={list.reload} stale={list.stale}
         staleMessage="A lista anterior permanece visível enquanto os produtos são atualizados." />
-      {message && <Status message={message} />}
+      <ResultMessage message={message} onExpire={setMessage} />
       {list.data && <>{list.data.items.length ? <div className="op-table-wrap"><table className="op-table">
         <thead><tr><th scope="col">Produto</th><th scope="col">Situação</th><th scope="col">Custo unitário</th>
           <th scope="col">Preço de referência</th><th scope="col">Ações</th></tr></thead>

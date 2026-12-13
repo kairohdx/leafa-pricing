@@ -1,4 +1,5 @@
 from hashlib import sha256
+from fastapi import HTTPException
 from sqlalchemy import String, cast, func, literal, select, union_all
 
 from app.modules.materials.models import Material
@@ -46,6 +47,30 @@ def impact_snapshot(db, company_id, kind, entity_id=None):
     stamp = "|".join(f"{row.id}:{row.updated_at.isoformat() if row.updated_at else ''}" for row in rows)
     revision = sha256(f"{kind}:{entity_id or ''}:{stamp}".encode()).hexdigest()
     return len(rows), rows[:3], revision
+
+
+def require_impact_revision(db, company_id, kind, entity_id, expected_revision):
+    total, rows, revision = impact_snapshot(db, company_id, kind, entity_id)
+    if total and expected_revision is None:
+        code = "impact_confirmation_required"
+        message = "A confirmação do impacto é necessária. Volte ao formulário e consulte os produtos afetados antes de salvar."
+    elif expected_revision is not None and revision != expected_revision:
+        code = "impact_changed"
+        message = "A lista de produtos afetados mudou desde a conferência. Volte ao formulário e consulte o impacto atualizado antes de salvar."
+    else:
+        return
+    raise HTTPException(409, {
+        "code": code,
+        "message": message,
+        "details": {
+            "type": code,
+            "entity_type": kind,
+            "entity_id": str(entity_id) if entity_id is not None else None,
+            "total": total,
+            "revision": revision,
+            "items": [{"id": str(row.id), "name": row.name} for row in rows],
+        },
+    })
 
 
 def archived_product_dependencies(db, company_id, product_id):
