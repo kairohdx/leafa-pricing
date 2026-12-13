@@ -119,10 +119,7 @@ export function ProductList() {
     </div>
     {action && <Dialog title={action.kind === 'archive' ? 'Arquivar produto' : 'Restaurar produto'}
       onClose={() => setAction(undefined)} busy={form.busy}>
-      {action.loading ? <Status loading loadingMessage="Verificando se o produto pode ser restaurado..." /> : action.error ? <><Status error={action.error} />
-        {action.retryCheck && <Button onClick={() => void requestAction(action.row, action.kind)}>Verificar novamente</Button>}
-        {action.kind === 'restore' && <Link className="op-button op-secondary" to={listPath + '/' + action.row.id} state={{ returnTo }}>Editar produto</Link>}
-      </> : action.blocked ? <section className="op-dependency-notice">
+      {action.loading ? <Status loading loadingMessage="Verificando se o produto pode ser restaurado..." /> : action.error ? null : action.blocked ? <section className="op-dependency-notice">
         <p>Não é possível restaurar o produto. {action.blocked.total} {action.blocked.total === 1 ? 'dependência arquivada impede' : 'dependências arquivadas impedem'} a restauração:</p>
         <ul>{action.blocked.items.slice(0, 3).map(item => <li key={item.id}><strong>{item.name}</strong><small>{item.type_name} · {item.state}</small></li>)}</ul>
         <p className="op-muted">Restaure as dependências ou remova seus vínculos no produto antes de continuar.</p>
@@ -130,7 +127,11 @@ export function ProductList() {
         <Link className="op-button op-secondary" to={listPath + '/' + action.row.id} state={{ returnTo }}>Editar produto</Link>
       </section> : <><p>{action.kind === 'archive' ? `Deseja arquivar ${action.row.name}?` : `Deseja restaurar ${action.row.name}?`}</p>
         <p className="op-muted">O histórico e a composição serão preservados.</p></>}
-      <Status error={form.error} />
+      <div className="op-product-action-feedback">
+        <Status error={action.error || form.error} />
+        {action.retryCheck && <Button onClick={() => void requestAction(action.row, action.kind)}>Verificar novamente</Button>}
+        {action.error && action.kind === 'restore' && <Link className="op-button op-table-action" to={listPath + '/' + action.row.id} state={{ returnTo }}><Pencil size={14} aria-hidden="true" />Editar produto</Link>}
+      </div>
       <div className="op-actions op-actions-end"><Button disabled={form.busy} onClick={() => setAction(undefined)}>Cancelar</Button>
         {!action.loading && !action.error && !action.blocked && <Button tone={action.kind === 'archive' ? 'danger' : 'primary'} disabled={form.busy} onClick={() => void confirm()}>
           {action.kind === 'archive' ? 'Arquivar' : 'Restaurar'}

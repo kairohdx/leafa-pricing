@@ -334,7 +334,8 @@ function Stages() {
         <Button className="op-table-action" tone={item.archived_at ? 'primary' : 'danger'} onClick={() => void requestAction(item, !item.archived_at)} aria-label={(item.archived_at ? 'Restaurar ' : 'Arquivar ') + item.name}>{item.archived_at ? 'Restaurar' : 'Arquivar'}</Button>
       </div></td>}
     </tr>)}</tbody></table></div> : <p className="op-panel">{list.stale ? 'Atualizando a lista de etapas...'
-      : list.search ? 'Nenhuma etapa encontrada para esta busca.' : archived ? 'Nenhuma etapa de produção arquivada.' : 'Cadastre sua primeira etapa de produção.'}</p>}
+      : archived ? list.search ? 'Nenhuma etapa arquivada encontrada para esta busca.' : 'Nenhuma etapa de produção arquivada.'
+        : list.search ? 'Nenhuma etapa encontrada para esta busca.' : 'Cadastre sua primeira etapa de produção.'}</p>}
       <Pager page={list.data} onChange={page => { list.onChange(page); const next = new URLSearchParams(params); next.set('page', String(page)); setParams(next) }} /></>}
     {drawer && <StageDrawer item={drawer === 'new' ? undefined : drawer}
       onClose={() => setDrawer(null)} onSaved={() => { setMessage(drawer === 'new' ? 'Etapa cadastrada.' : 'Alterações salvas.'); setDrawer(null); list.reload() }} />}
