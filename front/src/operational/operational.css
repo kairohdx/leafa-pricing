@@ -201,7 +201,7 @@ html:has(.op[data-theme="dark"]) { color-scheme: dark; }
 .op .op-related-product-name { display: inline-flex; align-items: center; gap: .35rem; color: var(--op-muted-readable); text-decoration: none; }
 .op .op-related-product-name svg { color: var(--op-muted); }
 .op .op-related-product-name:hover, .op .op-related-product-name:hover svg { color: var(--op-accent); }
-.op-dependency-list small { display: block; margin-top: .2rem; color: var(--op-muted-readable); }
+.op-dependency-list small, .op-dependency-notice li small { display: block; margin-top: .2rem; color: var(--op-muted-readable); }
 .op .op-related-link { display: inline-flex; align-items: center; gap: .35rem; color: var(--op-accent); font-weight: 650; text-decoration: none; }
 .op .op-related-link:hover { text-decoration: underline; }
 .op-drawer { width: 420px; height: 100dvh; max-height: 100dvh; border-radius: 9px 0 0 9px; margin: 0 0 0 auto; }

@@ -23,9 +23,10 @@ function impactProductsPath(snapshot: ImpactSnapshot, page: number, search: stri
   return null
 }
 
-export function DependencyDrawer({ title, total, pathFor, onClose, onArchiveItem }: {
+export function DependencyDrawer({ title, total, pathFor, onClose, onArchiveItem, contentType = 'products' }: {
   title: string; total: number; pathFor: (page: number, search: string) => string | null; onClose: () => void
   onArchiveItem?: (item: DependencyItem) => Promise<void> | void
+  contentType?: 'products' | 'archived-dependencies'
 }) {
   const { api } = useAuth()
   const [search, setSearch] = useState('')
@@ -41,6 +42,10 @@ export function DependencyDrawer({ title, total, pathFor, onClose, onArchiveItem
   const sentinel = useRef<HTMLDivElement>(null)
   const request = useRef(0)
   const loadingRef = useRef(false)
+  const archivedDependencies = contentType === 'archived-dependencies'
+  const countLabel = (count: number) => archivedDependencies
+    ? count === 1 ? 'dependência arquivada' : 'dependências arquivadas'
+    : count === 1 ? 'produto ativo relacionado' : 'produtos ativos relacionados'
 
   useEffect(() => { setSearchValue(debouncedSearch.trim()) }, [debouncedSearch])
 
@@ -58,7 +63,7 @@ export function DependencyDrawer({ title, total, pathFor, onClose, onArchiveItem
       setPage(result.page)
       setHasNext(result.has_next)
     } catch {
-      if (requestId === request.current) setError('Não foi possível carregar os produtos relacionados.')
+      if (requestId === request.current) setError(archivedDependencies ? 'Não foi possível carregar as dependências arquivadas.' : 'Não foi possível carregar os produtos relacionados.')
     } finally {
       if (requestId === request.current) {
         loadingRef.current = false
@@ -96,9 +101,9 @@ export function DependencyDrawer({ title, total, pathFor, onClose, onArchiveItem
 
   return <Drawer title={`${title} (${total})`} onClose={onClose}>
     <div className="op-impact-drawer-content op-stack">
-      <p>{matchingTotal} produtos ativos relacionados.</p>
+      <p>{matchingTotal} {countLabel(matchingTotal)}.</p>
       <form className="op-search" onSubmit={submitSearch}>
-        <SearchInput label="Buscar produtos" value={search} onChange={setSearch} placeholder="Nome ou SKU..." />
+        <SearchInput label={archivedDependencies ? 'Buscar dependências' : 'Buscar produtos'} value={search} onChange={setSearch} placeholder={archivedDependencies ? 'Nome da dependência...' : 'Nome ou SKU...'} />
         <Button type="submit">Buscar</Button>
       </form>
       <div className="op-impact-drawer-list" ref={list} aria-busy={loading}>
@@ -112,11 +117,11 @@ export function DependencyDrawer({ title, total, pathFor, onClose, onArchiveItem
           </li>)}
         </ul>}
         {error && <Status error={error} retry={() => void loadPage(1, searchValue, false)} />}
-        {loading && <Status loading loadingMessage={items.length ? 'Carregando mais produtos...' : 'Carregando produtos...'} />}
-        {!loading && !error && items.length === 0 && <p className="op-muted">Nenhum produto encontrado.</p>}
+        {loading && <Status loading loadingMessage={archivedDependencies ? items.length ? 'Carregando mais dependências arquivadas...' : 'Carregando dependências arquivadas...' : items.length ? 'Carregando mais produtos...' : 'Carregando produtos...'} />}
+        {!loading && !error && items.length === 0 && <p className="op-muted">{archivedDependencies ? 'Nenhuma dependência arquivada encontrada.' : 'Nenhum produto encontrado.'}</p>}
         <div ref={sentinel} aria-hidden="true" />
       </div>
-      <p className="op-muted">Mostrando {items.length} de {matchingTotal} produtos.</p>
+      <p className="op-muted">Mostrando {items.length} de {matchingTotal} {countLabel(matchingTotal)}.</p>
     </div>
   </Drawer>
 }

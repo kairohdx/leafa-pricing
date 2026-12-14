@@ -8,7 +8,7 @@ import type { Rule } from '../pages/trading/types'
 import { strategyName } from './strategies'
 import { discountSteps, usePreferences } from './preferences'
 import { RuleDrawer } from './RuleEditor'
-import { Button, CurrencyInput, Dialog, Pager, PercentageInput, Status, TextInput, canonicalDecimal, useQuery, type Page } from './ui'
+import { Button, CurrencyInput, Dialog, Pager, PercentageInput, ResultMessage, Status, TextInput, canonicalDecimal, useQuery, type Page } from './ui'
 import { requestBody, type Band, type Expense, type FeeProfile } from './simulation'
 import { ImpactConfirm, type ImpactSnapshot } from './ImpactConfirm'
 import { QueryTabs } from './ui'
@@ -243,13 +243,14 @@ function SimulationSettings() {
     setSimulation(draft)
     setMessage('Alterações salvas.')
   }}>
+    <ResultMessage message={message} onExpire={setMessage} />
     <h2>Simulações</h2>
     <div className="op-grid op-simulation-fields">{fields.map(([key, label]) => <PercentageInput key={key} label={label}
       value={draft[key]} onChange={value => change(key, value)} required allowZero={key !== 'stepDiscount'} />)}</div>
     {!discounts && <p className="op-notice" role="alert">Use descontos entre 0% e 100%, com início menor ou igual ao fim. Aumente o intervalo para manter até 50 descontos, incluindo os extremos e o desconto de referência.</p>}
     <label className="op-checkbox"><input type="checkbox" checked={draft.showBreakEven} onChange={event => change('showBreakEven', event.target.checked)} />Mostrar limite sem prejuízo</label>
     <label className="op-checkbox"><input type="checkbox" checked={draft.showTarget} onChange={event => change('showTarget', event.target.checked)} />Mostrar limite mantendo o ganho desejado</label>
-    <div className="op-actions"><Button tone="primary" type="submit" disabled={!discounts}>Salvar preferências</Button>{message && <span role="status">{message}</span>}</div>
+    <div className="op-actions"><Button tone="primary" type="submit" disabled={!discounts}>Salvar preferências</Button></div>
   </form>
 }
 

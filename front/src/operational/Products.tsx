@@ -128,7 +128,6 @@ export function ProductList() {
         <Button className="op-impact-trigger" onClick={() => setShowBlockedDependencies(true)}>
           Listar dependências arquivadas ({action.blocked.total})
         </Button>
-        <Link className="op-button op-secondary" to={listPath + '/' + action.row.id} state={{ returnTo }}>Editar produto</Link>
       </section> : <><p>{action.kind === 'archive' ? `Deseja arquivar ${action.row.name}?` : `Deseja restaurar ${action.row.name}?`}</p>
         <p className="op-muted">O histórico e a composição serão preservados.</p></>}
       <div className="op-product-action-feedback">
@@ -136,13 +135,14 @@ export function ProductList() {
         {action.retryCheck && <Button onClick={() => void requestAction(action.row, action.kind)}>Verificar novamente</Button>}
         {action.error && action.kind === 'restore' && <Link className="op-button op-table-action" to={listPath + '/' + action.row.id} state={{ returnTo }}><Pencil size={14} aria-hidden="true" />Editar produto</Link>}
       </div>
-      <div className="op-actions op-actions-end"><Button disabled={form.busy} onClick={() => setAction(undefined)}>Cancelar</Button>
+      <div className="op-actions op-actions-end">{action.blocked && <Link className="op-button op-secondary" to={listPath + '/' + action.row.id} state={{ returnTo }}>Editar produto</Link>}
+        <Button disabled={form.busy} onClick={() => setAction(undefined)}>Cancelar</Button>
         {!action.loading && !action.error && !action.blocked && <Button tone={action.kind === 'archive' ? 'danger' : 'primary'} disabled={form.busy} onClick={() => void confirm()}>
           {action.kind === 'archive' ? 'Arquivar' : 'Restaurar'}
         </Button>}
       </div>
     </Dialog>}
-    {showBlockedDependencies && action?.blocked && <DependencyDrawer title="Dependências arquivadas" total={action.blocked.total}
+    {showBlockedDependencies && action?.blocked && <DependencyDrawer title="Dependências arquivadas" total={action.blocked.total} contentType="archived-dependencies"
       pathFor={(page, search) => `/dependencies/archived_product/${action.row.id}?${new URLSearchParams({ page: String(page), page_size: '20', search })}`}
       onClose={() => setShowBlockedDependencies(false)} />}
   </>
