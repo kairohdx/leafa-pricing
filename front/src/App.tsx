@@ -30,14 +30,24 @@ function Protected() {
 }
 function LoginRoute() {
   const auth = useAuth()
+  const { identity } = auth
   const location = useLocation()
   const from: unknown = location.state?.from
-  const target = typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') && from !== '/login' ? from : '/'
+  const defaultTarget = identity?.user.role === 'operator' ? '/operacao' : '/'
+  const target = typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') && from !== '/login' ? from : defaultTarget
   return auth.status === 'authenticated' ? <Navigate to={target} replace /> : <Login />
 }
 function AdminOnly() {
   const { identity } = useAuth()
-  return identity?.user.role === 'admin' ? <Outlet /> : <section className="detail-card"><h1>Acesso restrito</h1><p>Esta área está disponível somente para administradores da empresa.</p></section>
+  return identity?.user.role === 'admin' ? <Outlet /> : <Navigate to="/operacao" replace />
+}
+function AdminLayout() {
+  const { identity } = useAuth()
+  return identity?.user.role === 'admin' ? <AppShell /> : <Navigate to="/operacao" replace />
+}
+function NotFoundRoute() {
+  const { identity } = useAuth()
+  return identity?.user.role === 'operator' ? <Navigate to="/operacao" replace /> : <NotFound />
 }
 export function App() {
   const auth = useAuth()
@@ -50,7 +60,7 @@ export function App() {
       <Route path="operacao/*" element={<Suspense fallback={<main className="standalone"><Feedback message="Preparando seu espaço..." /></main>}>
         <OperationalRoutes />
       </Suspense>} />
-      <Route element={<AppShell />}>
+      <Route element={<AdminLayout />}>
       <Route path="dependencias/:kind/:id" element={<DependenciesPage />} />
       <Route index element={<Overview />} />
       <Route path="indicadores" element={<AnalyticsPage />} />
@@ -83,7 +93,7 @@ export function App() {
         <Route path="usuarios/novo" element={<NewUserPage />} />
         <Route path="usuarios/:id" element={<UserDetailPage />} />
       </Route>
-      <Route path="*" element={<NotFound />} />
+      <Route path="*" element={<NotFoundRoute />} />
     </Route></Route>
   </Routes>
 }

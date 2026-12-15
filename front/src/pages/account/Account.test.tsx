@@ -84,7 +84,7 @@ it('senha atual incorreta mantém sessão; sucesso encerra acesso', async () => 
 it('operador não dispara consultas administrativas nem acessa formulário por URL', async () => {
   fetchMock.mockImplementation(async (url) => String(url).endsWith('/auth/me') ? json({ ...user, role: 'operator' }) : baseline(url))
   mount('/usuarios/novo')
-  expect(await screen.findByRole('heading', { name: 'Acesso restrito' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: 'O que vamos fazer hoje?' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Criar usuário' })).not.toBeInTheDocument()
   expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/users'))).toBe(false)
 })

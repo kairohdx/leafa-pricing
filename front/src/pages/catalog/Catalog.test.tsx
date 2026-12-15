@@ -85,7 +85,7 @@ it('catálogo de unidades vazio impede gravação e explica como prosseguir', as
 it('operador não recebe formulário de criação por URL direta', async () => {
   fetchMock.mockImplementation(async (url) => String(url).endsWith('/auth/me') ? json({ ...user, role: 'operator' }) : baseline(url))
   mount('/servicos/novo')
-  expect(await screen.findByRole('heading', { name: 'Acesso restrito' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: 'O que vamos fazer hoje?' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Salvar serviço' })).not.toBeInTheDocument()
 })
 

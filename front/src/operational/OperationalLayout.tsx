@@ -26,10 +26,10 @@ export function ThemeSelect() {
 
 export function OperationalLayout() {
   const { identity } = useAuth()
-  return <Workspace key={identity?.user.id ?? ''} userId={identity?.user.id ?? ''} company={identity?.company.name ?? ''} />
+  return <Workspace key={identity?.user.id ?? ''} userId={identity?.user.id ?? ''} company={identity?.company.name ?? ''} isAdmin={identity?.user.role === 'admin'} />
 }
 
-function Workspace({ userId, company }: { userId: string; company: string }) {
+function Workspace({ userId, company, isAdmin }: { userId: string; company: string; isAdmin: boolean }) {
   const { pathname } = useLocation()
   const main = useRef<HTMLElement>(null)
   const previousPath = useRef(pathname)
@@ -59,7 +59,7 @@ function Workspace({ userId, company }: { userId: string; company: string }) {
         <span className="op-company">{company}</span>
         <nav aria-label="Menu operacional">{entries.map(({ name, to, icon: Icon }) =>
           <NavLink end={to === '/operacao'} to={to} key={to}><Icon size={18} aria-hidden="true" /><span>{name}</span></NavLink>)}</nav>
-        <Link className="op-admin" to="/">Administração <ChevronRight size={16} aria-hidden="true" /></Link>
+        {isAdmin && <Link className="op-admin" to="/">Administração <ChevronRight size={16} aria-hidden="true" /></Link>}
       </aside>
       <main id="op-main" className="op-main" tabIndex={-1} ref={main}><Outlet /></main>
     </div>

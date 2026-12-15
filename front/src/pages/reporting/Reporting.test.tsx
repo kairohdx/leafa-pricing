@@ -56,7 +56,7 @@ it('distingue período vazio e custo indisponível', async () => {
 it('bloqueia consulta de auditoria por operador antes de chamar a API', async () => {
   fetchMock.mockImplementation(async (url) => String(url).endsWith('/auth/me') ? json({ ...user, role: 'operator' }) : baseline(url))
   mount('/auditoria/private-id')
-  expect(await screen.findByRole('heading', { name: 'Acesso restrito' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: 'O que vamos fazer hoje?' })).toBeInTheDocument()
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/audit-events'))).toBe(false)
 })
 

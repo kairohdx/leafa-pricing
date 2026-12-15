@@ -120,7 +120,7 @@ describe('Sessão e navegação', () => {
     sessionStorage.setItem('leafa.session', JSON.stringify(token))
     fetchMock.mockImplementation(async (url) => String(url).endsWith('/auth/me') ? json({ ...user, role: 'operator' }) : json(company))
     mount('/nao-existe')
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Este caminho não existe.' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'O que vamos fazer hoje?' })).toBeInTheDocument())
     expect(screen.queryByText('Auditoria')).not.toBeInTheDocument()
     expect(screen.queryByText('Usuários')).not.toBeInTheDocument()
   })
