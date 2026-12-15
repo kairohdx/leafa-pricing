@@ -27,10 +27,17 @@ def upgrade():
     if duplicates:
         raise RuntimeError("Cannot create active product SKU uniqueness: duplicate active SKU exists.")
 
-    with op.batch_alter_table("products", naming_convention={
-        "uq": "uq_%(table_name)s_%(column_0_name)s_%(column_1_name)s"
-    }) as batch:
-        batch.drop_constraint("uq_products_company_id_sku", type_="unique")
+    if bind.dialect.name == "postgresql":
+        op.drop_constraint(
+            "products_company_id_sku_key",
+            "products",
+            type_="unique",
+        )
+    else:
+        with op.batch_alter_table("products", naming_convention={
+            "uq": "uq_%(table_name)s_%(column_0_name)s_%(column_1_name)s"
+        }) as batch:
+            batch.drop_constraint("uq_products_company_id_sku", type_="unique")
     op.create_index(
         "uq_products_active_company_sku", "products", ["company_id", "sku"], unique=True,
         sqlite_where=sa.text("sku IS NOT NULL AND archived_at IS NULL"),
