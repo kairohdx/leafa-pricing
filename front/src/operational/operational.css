@@ -86,6 +86,23 @@ html:has(.op[data-theme="dark"]) { color-scheme: dark; }
 .op-sidebar nav a:hover, .op .op-admin:hover { background: #ffffff17; }
 .op-sidebar nav a[aria-current="page"] { background: #34d39926; color: #a7f3d0; font-weight: 700; }
 .op .op-admin { margin-top: auto; justify-content: space-between; border: 1px solid #ffffff4f; }
+.op .op-signout {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 35px;
+  padding: .3rem .6rem;
+  border-radius: 7px;
+  border: 1px solid #ffffff4f;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: .875rem;
+  cursor: pointer;
+  align-self: flex-start;
+}
+.op .op-signout:hover:not(:disabled) { background: #ffffff17; }
+.op .op-signout:disabled { opacity: .6; cursor: not-allowed; }
 .op-main { width: min(100%, 1380px); min-width: 0; padding: clamp(1rem, 3.5vw, 3rem); margin: 0 auto; outline: none; }
 .op-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: .85rem; margin-bottom: 1.15rem; }
 .op-heading p { color: var(--op-muted-readable); margin-top: .45rem; max-width: 66ch; }

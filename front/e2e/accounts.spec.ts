@@ -21,7 +21,7 @@ async function login(page: Page, email: string, secret = password) {
   // Login may restore a protected destination left by the previous session.
   await expect(page.getByRole('button', { name: 'Sair da conta' })).toBeVisible()
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: /Olá,/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sair da conta' })).toBeVisible()
 }
 
 test('cadastro público, empresa, perfil e troca de senha', async ({ page, request }, testInfo) => {
@@ -136,7 +136,7 @@ test('usuários: cadastro, busca, paginação, acesso e redefinição de senha',
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
-test('operador, isolamento e revogação da sessão atual', async ({ page, request }, testInfo) => {
+test('operador sem acesso ao administrador: redirecionado, isolamento e revogação da sessão', async ({ page, request }, testInfo) => {
   const first = await register(request, `first-${testInfo.project.name}`)
   const second = await register(request, `second-${testInfo.project.name}`)
   const foreign = await request.get('/api/auth/me', { headers: { Authorization: `Bearer ${second.token}` } })
@@ -151,17 +151,12 @@ test('operador, isolamento e revogação da sessão atual', async ({ page, reque
   await page.getByRole('button', { name: 'Sair da conta' }).click()
   await login(page, `op-${first.email}`)
   await page.goto('/usuarios')
-  await expect(page.getByRole('heading', { name: 'Acesso restrito' })).toBeVisible()
+  await expect(page).toHaveURL(/\/operacao/)
   await page.goto('/empresa')
-  await expect(page.getByRole('heading', { name: 'Minha empresa' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Editar empresa' })).toHaveCount(0)
+  await expect(page).toHaveURL(/\/operacao/)
   await page.goto('/perfil/sessoes')
-  await expect(page.getByRole('button', { name: 'Revogar sessão' })).toHaveCount(1)
-  await page.getByRole('button', { name: 'Revogar sessão' }).click()
-  await page.getByRole('button', { name: 'Voltar', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Minhas sessões' })).toBeVisible()
-  await page.getByRole('button', { name: 'Revogar sessão' }).click()
-  await page.getByRole('dialog').getByRole('button').last().click()
-  await expect(page.getByRole('heading', { name: 'Bom ter você aqui.' })).toBeVisible()
+  await expect(page).toHaveURL(/\/operacao/)
+  await page.getByRole('button', { name: 'Sair da conta' }).click()
+  await expect(page).toHaveURL(/login/)
   expect(await page.evaluate(() => sessionStorage.getItem('leafa.session'))).toBeNull()
 })

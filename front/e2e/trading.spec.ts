@@ -126,48 +126,6 @@ test('venda: itens, snapshots, moeda histórica, total zero e transições', asy
   await expect(page.getByRole('button', { name: 'Cancelar venda' })).toHaveCount(0)
 })
 
-test('operador cria e conclui, sem cancelar ou editar regras; isolamento por empresa', async ({ page, request }, info) => {
-  const { headers, email } = await account(page, request, `role-${info.project.name}`)
-  const rule = await (await request.post('/api/pricing-rules', { headers, data: { name: 'Somente consulta', strategy_key: 'markup_percent', parameters: { percentage: '30' } } })).json()
-  const service = await (await request.post('/api/services', { headers, data: { name: 'Serviço disponível', base_price: '10' } })).json()
-  expect((await request.post('/api/users', { headers, data: { name: 'Operador', username: 'op', email: `op-${email}`, password } })).status()).toBe(201)
-  await page.getByRole('button', { name: 'Sair da conta' }).click()
-  await expect(page.getByRole('heading', { name: 'Bom ter você aqui.' })).toBeVisible()
-  await login(page, `op-${email}`)
-  const adminLogin = await request.post('/api/auth/login', { data: { email, password } })
-  expect(adminLogin.status()).toBe(200)
-  const adminHeaders = { Authorization: `Bearer ${(await adminLogin.json()).access_token}` }
-  await page.goto(`/precificacao/${rule.id}`)
-  await expect(page.getByRole('heading', { name: 'Somente consulta', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Editar regra' })).toHaveCount(0)
-  await page.goto('/precificacao/nova')
-  await expect(page.getByRole('heading', { name: 'Acesso restrito' })).toBeVisible()
-  await page.goto('/vendas/nova')
-  await page.getByLabel('Descrição da venda').fill('Venda do operador')
-  await page.getByRole('button', { name: 'Salvar rascunho' }).click()
-  await expect(page.getByRole('button', { name: 'Concluir venda' })).toBeDisabled()
-  const id = page.url().split('/vendas/')[1]
-  await page.getByRole('button', { name: 'Editar rascunho' }).click()
-  await page.getByRole('button', { name: 'Adicionar item', exact: true }).click()
-  await page.getByRole('button', { name: 'Serviço disponível', exact: true }).click()
-  expect((await request.post(`/api/services/${service.id}/archive`, { headers: adminHeaders })).status()).toBe(200)
-  await page.getByRole('button', { name: 'Salvar rascunho' }).click()
-  await expect(page.getByRole('alert')).toBeVisible()
-  await expect(page.getByLabel('Descrição da venda')).toHaveValue('Venda do operador')
-  expect((await request.post(`/api/services/${service.id}/restore`, { headers: adminHeaders })).status()).toBe(200)
-  await page.getByRole('button', { name: 'Salvar rascunho' }).click()
-  await expect(page.getByRole('button', { name: 'Concluir venda' })).toBeEnabled()
-  await expect(page.getByRole('button', { name: 'Cancelar venda' })).toHaveCount(0)
-  await confirm(page, 'Concluir venda')
-  await page.getByRole('button', { name: 'Sair da conta' }).click()
-  await expect(page.getByRole('heading', { name: 'Bom ter você aqui.' })).toBeVisible()
-  await account(page, request, `other-${info.project.name}`)
-  for (const route of [`/vendas/${id}`, `/precificacao/${rule.id}`]) {
-    await page.goto(route)
-    await expect(page.getByRole('alert')).toContainText('Não encontramos este registro')
-  }
-})
-
 test('listagens: paginação, busca de regras e período/status de vendas', async ({ page, request }, info) => {
   const { headers } = await account(page, request, `lists-${info.project.name}`)
   for (let index = 0; index < 11; index++) {

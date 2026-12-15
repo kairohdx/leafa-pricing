@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
-import { ArrowRight, Boxes, ChevronRight, House, Package, Settings, Tags } from 'lucide-react'
+import { ArrowRight, Boxes, ChevronRight, House, LogOut, Package, Settings, Tags } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
+import { errorMessage } from '../api/client'
+import { Feedback } from '../components/Feedback'
 import { normalizeSimulation, PreferencesContext, readPreference, usePreferences, writePreference, type Theme } from './preferences'
 import { SelectInput } from './ui'
 import './operational.css'
@@ -30,9 +32,17 @@ export function OperationalLayout() {
 }
 
 function Workspace({ userId, company, isAdmin }: { userId: string; company: string; isAdmin: boolean }) {
+  const { logout } = useAuth()
   const { pathname } = useLocation()
   const main = useRef<HTMLElement>(null)
   const previousPath = useRef(pathname)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function signOut() {
+    if (busy) return
+    setBusy(true); setError('')
+    try { await logout() } catch (cause) { setError(errorMessage(cause)) } finally { setBusy(false) }
+  }
   const simulationKey = 'leafa.operational.simulation.' + userId
   const performanceKey = economyKey + '.' + userId
   const appearanceKey = themeKey + '.' + userId
@@ -60,6 +70,8 @@ function Workspace({ userId, company, isAdmin }: { userId: string; company: stri
         <nav aria-label="Menu operacional">{entries.map(({ name, to, icon: Icon }) =>
           <NavLink end={to === '/operacao'} to={to} key={to}><Icon size={18} aria-hidden="true" /><span>{name}</span></NavLink>)}</nav>
         {isAdmin && <Link className="op-admin" to="/">Administração <ChevronRight size={16} aria-hidden="true" /></Link>}
+        <button className="op-signout" onClick={signOut} disabled={busy} aria-label={busy ? 'Saindo' : 'Sair da conta'} title="Sair da conta"><LogOut size={18} aria-hidden="true" /><span>Sair da conta</span></button>
+        {error && <Feedback message={`Não foi possível encerrar a sessão. ${error}`} error />}
       </aside>
       <main id="op-main" className="op-main" tabIndex={-1} ref={main}><Outlet /></main>
     </div>

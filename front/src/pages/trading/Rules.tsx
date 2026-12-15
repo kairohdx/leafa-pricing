@@ -1,6 +1,6 @@
 import { UnsavedChanges } from '../../components/UnsavedChanges'
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { changes, useFormAction, useResource, type Page } from '../../api/hooks'
 import { useAuth } from '../../auth/AuthProvider'
@@ -86,7 +86,7 @@ function RuleForm({ item, onSaved, onCancel }: { item?: Rule; onSaved: (rule: Ru
 export function NewRulePage() {
   const { identity } = useAuth()
   const navigate = useNavigate()
-  if (identity?.user.role !== 'admin') return <h1>Acesso restrito</h1>
+  if (identity?.user.role !== 'admin') return <Navigate to="/operacao" replace />
   return <><PageHeading section="PRECIFICAÇÃO" title="Nova regra" description="Salve a configuração para selecioná-la explicitamente nas vendas." /><RuleForm onSaved={(rule) => navigate(`/precificacao/${rule.id}`, { replace: true })} onCancel={() => navigate('/precificacao')} /></>
 }
 

@@ -2,7 +2,7 @@ import { QuantityField } from '../../components/ValueFields'
 import { UnsavedChanges } from '../../components/UnsavedChanges'
 import { MoneyField } from '../../components/ValueFields'
 import { useState, type FormEvent } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Pencil } from 'lucide-react'
 import { useAuth } from '../../auth/AuthProvider'
 import { changes, useFormAction, useResource } from '../../api/hooks'
@@ -66,7 +66,7 @@ export function NewCatalogPage({ kind }: { kind: CatalogKind }) {
   const navigate = useNavigate()
   const location = useLocation()
   const config = catalog[kind]
-  if (identity?.user.role !== 'admin') return <section className="detail-card"><h1>Acesso restrito</h1><p>Somente administradores podem cadastrar itens do catálogo.</p></section>
+  if (identity?.user.role !== 'admin') return <Navigate to="/operacao" replace />
   return <><PageHeading section="CATÁLOGO" title={`Novo ${config.singular}`} description={config.description} /><CatalogForm kind={kind} onCancel={() => navigate(`${config.route}${location.search}`)} onSaved={(item) => navigate(`${config.route}/${item.id}${location.search}`, { replace: true, state: { notice: 'Registro criado.' } })} /></>
 }
 

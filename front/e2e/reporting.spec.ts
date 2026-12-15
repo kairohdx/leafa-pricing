@@ -97,15 +97,16 @@ test('auditoria: filtros combinados, páginas, detalhe e isolamento', async ({ p
 test('operador consulta indicadores e não acessa auditoria', async ({ page, request }, info) => {
   const { headers, email } = await account(page, request, `operator-${info.project.name}`)
   expect((await request.post('/api/users', { headers, data: { name: 'Operador', username: 'op', email: `op-${email}`, password } })).status()).toBe(201)
+  await page.pause()
   await page.getByRole('button', { name: 'Sair da conta' }).click()
   await expect(page.getByRole('heading', { name: 'Bom ter você aqui.' })).toBeVisible()
   await login(page, `op-${email}`)
   await page.goto(`/indicadores?${period}`)
-  await expect(page.getByRole('heading', { name: 'Nenhuma venda concluída neste período e moeda.' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'O que vamos fazer hoje?' })).toBeVisible()
   const requests: string[] = []
   page.on('request', (req) => { if (req.url().includes('/audit-events')) requests.push(req.url()) })
   await page.goto('/auditoria')
-  await expect(page.getByRole('heading', { name: 'Acesso restrito' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'O que vamos fazer hoje?' })).toBeVisible()
   expect(requests).toEqual([])
   await expect(page.getByRole('link', { name: 'Auditoria', exact: true })).toHaveCount(0)
 })

@@ -166,7 +166,7 @@ test('produto e composição: material duplicado, unidades e material arquivado'
   expect((await (await request.get(`/api/products/${productId}`, { headers })).json()).materials).toEqual([])
 })
 
-test('operador consulta catálogo e não cadastra; IDs de outra empresa são recusados', async ({ page, request }, testInfo) => {
+test('operador consulta catálogo sem cadastrar; acesso ao cadastro redirecionado e IDs de outra empresa recusados', async ({ page, request }, testInfo) => {
   const first = await account(page, request, `access-${testInfo.project.name}`)
   const own = await request.post('/api/materials', { headers: first.headers, data: { name: 'Material interno', purchase_quantity: '1', purchase_cost: '2', purchase_unit_code: 'kg' } })
   const ownId = (await own.json()).id
@@ -179,11 +179,9 @@ test('operador consulta catálogo e não cadastra; IDs de outra empresa são rec
   await page.getByRole('button', { name: 'Entrar na minha conta' }).click()
   await expect(page.getByRole('button', { name: 'Sair da conta' })).toBeVisible()
   await page.goto(`/materiais/${ownId}`)
-  await expect(page.getByRole('heading', { name: 'Material interno', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Editar material' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Arquivar', exact: true })).toHaveCount(0)
+  await expect(page).toHaveURL(/\/operacao/)
   await page.goto('/produtos/novo')
-  await expect(page.getByRole('heading', { name: 'Acesso restrito' })).toBeVisible()
+  await expect(page).toHaveURL(/\/operacao/)
   await page.getByRole('button', { name: 'Sair da conta' }).click()
   await expect(page.getByRole('heading', { name: 'Bom ter você aqui.' })).toBeVisible()
   await account(page, request, `other-${testInfo.project.name}`)
