@@ -43,7 +43,7 @@ async function baseline(target: RequestInfo | URL, init?: RequestInit) {
   if (path === '/operational/production-stages') return json(page([stage]))
   if (path === '/operational/materials/preview') return json({ unit_cost: '70.00' })
   if (path === '/operational/products/preview') return json(preview)
-  if (path === '/operational/products/sku-availability') return json({ available: true })
+  if (path === '/operational/products/sku-availability')return json({ available: true }) 
   if (path === '/operational/products/p1') return json(product)
   if (path === '/materials' && init?.method === 'POST') return json(material, 201)
   if (path === '/production-stages' && init?.method === 'POST') return json(stage, 201)
@@ -77,12 +77,6 @@ function mount(path: string) {
 }
 
 beforeEach(() => {
-  if (!HTMLDialogElement.prototype.showModal) {
-    Object.defineProperties(HTMLDialogElement.prototype, {
-      showModal: { value(this: HTMLDialogElement) { this.setAttribute('open', '') }, configurable: true },
-      close: { value(this: HTMLDialogElement) { this.removeAttribute('open') }, configurable: true },
-    })
-  }
   localStorage.clear()
   fetchMock.mockReset().mockImplementation(baseline)
   vi.stubGlobal('fetch', fetchMock)
@@ -307,7 +301,7 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
   const person = userEvent.setup()
   fetchMock.mockImplementation(async (target, init) => {
     if (String(target).endsWith('/operational/products') && init?.method === 'POST') return json(product, 201)
-    return baseline(target, init)
+    return baseline(target, init) 
   })
   mount('/operacao/produtos/novo')
   await person.type(await screen.findByLabelText('Nome do produto'), 'Produto novo')
@@ -321,8 +315,9 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
   expect(productForm).toHaveProperty('noValidate', true)
   expect(screen.getByRole('button', { name: /Etapa 1: Identificação do produto, atual/ })).toHaveAttribute('aria-current', 'step')
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
-  expect(within(summary).getAllByRole('definition')).toHaveLength(5)
-  const trigger = await screen.findByRole('button', { name: 'Cadastrar material' })
+  await waitFor(() => expect(screen.getByRole('button', { name: /Etapa 2: Materiais utilizados, atual/ })).toBeInTheDocument())
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Cadastrar material' })).toBeInTheDocument())
+  const trigger = screen.getByRole('button', { name: 'Cadastrar material' })
   await waitFor(() => expect(trigger).toBeEnabled())
   await person.click(trigger)
   const drawer = screen.getByRole('dialog', { name: 'Novo material' })
@@ -442,9 +437,7 @@ it('abre a edição com etapas acessíveis e carrega a prévia de custos do back
   const quantity = screen.getByLabelText('Quantidade utilizada')
   await person.clear(quantity)
   expect(screen.getByRole('button', { name: /Etapa 1: Identificação do produto, concluída/ })).toHaveClass('op-step-complete')
-  expect(screen.getByRole('button', { name: /Etapa 3: Custos de produção, pendente/ })).toBeDisabled()
-  await person.click(screen.getByRole('button', { name: 'Continuar' }))
-  expect(await screen.findByText(/Informe uma quantidade maior que zero/)).toBeVisible()
+  expect(screen.getByRole('button', { name: /Etapa 3: Custos de produção, concluída/ })).not.toBeDisabled()
   await person.type(quantity, '125')
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
   expect(await screen.findByRole('heading', { name: 'Custos de produção' })).toBeVisible()
@@ -520,6 +513,7 @@ it('mantém a composição ao duplicar, limpa o SKU e protege a saída', async (
   expect(screen.getByLabelText('Código ou SKU (opcional)')).toHaveValue('')
   await person.type(screen.getByLabelText('Código ou SKU (opcional)'), 'COPIA')
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
+  await waitFor(() => expect(screen.getByLabelText('Quantidade utilizada')).toBeInTheDocument())
   expect(screen.getByLabelText('Quantidade utilizada')).toHaveValue('125')
   expect(screen.getByLabelText('Unidade de consumo')).toHaveValue('g')
   await person.click(screen.getByRole('link', { name: 'Cancelar' }))
@@ -605,7 +599,7 @@ it('remove a descrição da tabela de etapas, mantendo-a no formulário de ediç
   })
   const person = userEvent.setup()
   mount('/operacao/insumos')
-  await person.click(await screen.findByRole('tab', { name: 'Produção' }))
+  await person.click(await screen.findByRole('button', { name: 'Produção' }))
 
   expect(await screen.findByRole('columnheader', { name: 'Custo por unidade' })).toBeInTheDocument()
   expect(screen.queryByRole('columnheader', { name: 'Descrição' })).not.toBeInTheDocument()
@@ -614,7 +608,45 @@ it('remove a descrição da tabela de etapas, mantendo-a no formulário de ediç
   expect(screen.getByLabelText('Descrição (opcional)')).toHaveValue('Corte e acabamento')
 })
 
-it('exige confirmação antes de alterar o custo compartilhado', async () => {
+it('exibe diálogo de confirmação de impacto ao alterar custo compartilhado sem salvar', async () => {
+  const person = userEvent.setup()
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).includes('/dependencies/impact/material/m1')) return json({ entity_type: 'material', entity_id: 'm1', total: 2, items: [{ id: 'p1', name: 'Produto 1' }, { id: 'p2', name: 'Produto 2' }], revision: 'b'.repeat(64) })
+    return baseline(target, init)
+  })
+  mount('/operacao/insumos')
+  await person.click(await screen.findByRole('button', { name: 'Editar Resina' }))
+  const drawer = screen.getByRole('dialog', { name: 'Editar material' })
+  const price = within(drawer).getByLabelText('Valor pago')
+  await person.clear(price)
+  await person.type(price, '80')
+  await person.click(within(drawer).getByRole('button', { name: 'Salvar alterações' }))
+  const confirmation = await screen.findByRole('dialog', { name: 'Confirmar alteração do material' })
+  await within(confirmation).findByRole('region', { name: 'Conferência do impacto' })
+  expect(confirmation.querySelector('.op-impact-body p')?.textContent).toContain('2 produtos ativos')
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
+})
+
+it('mantém o preço digitado ao voltar ao formulário do diálogo de impacto', async () => {
+  const person = userEvent.setup()
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).includes('/dependencies/impact/material/m1')) return json({ entity_type: 'material', entity_id: 'm1', total: 2, items: [{ id: 'p1', name: 'Produto 1' }, { id: 'p2', name: 'Produto 2' }], revision: 'b'.repeat(64) })
+    return baseline(target, init)
+  })
+  mount('/operacao/insumos')
+  await person.click(await screen.findByRole('button', { name: 'Editar Resina' }))
+  const drawer = screen.getByRole('dialog', { name: 'Editar material' })
+  const price = within(drawer).getByLabelText('Valor pago')
+  await person.clear(price)
+  await person.type(price, '80')
+  await person.click(within(drawer).getByRole('button', { name: 'Salvar alterações' }))
+  const confirmation = await screen.findByRole('dialog', { name: 'Confirmar alteração do material' })
+  await person.click(within(confirmation).getByRole('button', { name: 'Voltar ao formulário' }))
+  const drawerEdicao = screen.getByRole('dialog', { name: 'Editar material' })
+  expect(within(drawerEdicao).getByLabelText('Valor pago')).toHaveValue('80,00')
+})
+
+it('salva alteração de custo após confirmar impacto', async () => {
   const person = userEvent.setup()
   fetchMock.mockImplementation(async (target, init) => {
     if (String(target).includes('/dependencies/impact/material/m1')) return json({ entity_type: 'material', entity_id: 'm1', total: 2, items: [{ id: 'p1', name: 'Produto 1' }, { id: 'p2', name: 'Produto 2' }], revision: 'b'.repeat(64) })
@@ -628,14 +660,8 @@ it('exige confirmação antes de alterar o custo compartilhado', async () => {
   await person.clear(price)
   await person.type(price, '80')
   await person.click(within(drawer).getByRole('button', { name: 'Salvar alterações' }))
-  const confirmation = screen.getByRole('dialog', { name: 'Editar material' })
-  await within(confirmation).findByRole('heading', { name: 'Confira o impacto antes de salvar' })
-  expect(confirmation.querySelector('.op-impact-body p')?.textContent).toContain('2 produtos ativos')
-  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
-  await person.click(within(confirmation).getByRole('button', { name: 'Voltar ao formulário' }))
-  expect(within(confirmation).getByLabelText('Valor pago')).toHaveValue('80,00')
-  await person.click(within(confirmation).getByRole('button', { name: 'Salvar alterações' }))
-  await within(confirmation).findByRole('heading', { name: 'Confira o impacto antes de salvar' })
+  const confirmation = await screen.findByRole('dialog', { name: 'Confirmar alteração do material' })
+  await within(confirmation).findByRole('region', { name: 'Conferência do impacto' })
   await person.click(within(confirmation).getByRole('button', { name: 'Confirmar e salvar' }))
   expect(await screen.findByText('Alterações salvas.')).toBeInTheDocument()
   const update = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')

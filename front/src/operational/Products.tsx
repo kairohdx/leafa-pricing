@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Calculator, ChevronDown, Ellipsis, Pencil, Plus } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
@@ -322,7 +322,7 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
     }
     return {}
   }
-  async function validateSku(value = draft.sku, focusInvalid = true) {
+  const validateSku = useCallback(async (value = draft.sku, focusInvalid = true) => {
     const sku = value.trim()
     const request = ++skuCheckRequest.current
     if (!sku) {
@@ -354,11 +354,11 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
       setValidation(previous => ({ ...previous, sku: 'Não foi possível verificar este SKU. Tente novamente.' }))
       return false
     } finally { if (request === skuCheckRequest.current) setSkuChecking(false) }
-  }
+  }, [draft.sku, editing, source, api])
   useEffect(() => {
     if (!skuEdited.current || debouncedSku.trim() !== skuDraft.current.trim()) return
     void validateSku(debouncedSku, false)
-  }, [debouncedSku])
+  }, [debouncedSku, validateSku])
   async function advance() {
     if (editing) {
       if (step === 0 && !await validateSku()) return
@@ -415,11 +415,6 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
       }
     })
   }
-  async function save(event: FormEvent) {
-    event.preventDefault()
-    if (step < 4) { await advance(); return }
-    await saveProduct()
-  }
   function addMaterial(item: OperationalMaterial, created = false) {
     setDraft(previous => ({ ...previous, materials: [...previous.materials, { item, quantity: '1', unit_code: item.purchase_unit_code }] }))
     invalidateFrom(1); setDrawer(undefined)
@@ -464,7 +459,7 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
         <h2 tabIndex={-1} ref={heading}>{steps[step]}</h2>
         <Status error={form.error} message={message || undefined} />
         {form.error && step === 4 && Object.keys(form.fields).length > 0 && <p role="alert">Confira a identificação, a composição e a regra antes de tentar novamente.</p>}
-        <form id="product-editor-form" className="op-form op-product-form" noValidate onSubmit={save}>
+        <form id="product-editor-form" className="op-form op-product-form" noValidate>
           {step === 0 && <>
             <h3>Qual produto você quer cadastrar?</h3><p>Escolha um nome que facilite encontrar o produto depois.</p>
             <TextInput label="Nome do produto" value={draft.name} required maxLength={180} placeholder="Ex.: Camiseta tradicional M"
@@ -578,7 +573,7 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
             selected={draft.stages.map(row => row.item.id)} onPick={row => addStage(row)} describe={row => <MoneyValue>{money(row.cost_per_unit)}</MoneyValue>} />}
         </div>
         {step < 4 && <div className="op-actions op-actions-end">
-          <Button form="product-editor-form" type="submit" tone="primary" disabled={form.busy || (step === 0 && skuChecking)}>Continuar</Button>
+          <Button type="button" tone="primary" disabled={form.busy} onClick={() => void advance()}>Continuar</Button>
         </div>}
         {picker === 'rule' && <Picker<Rule> path="/pricing-rules" label="Escolher regra de preço"
           onPick={chooseRule} onCancel={() => setPicker(undefined)}
@@ -606,7 +601,7 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
         {economy && step > 0 && previewBody && <Button onClick={() => setManualPreview(previewBody)}>Calcular</Button>}
         {step >= 3 && preview?.reason && <p className="op-notice" role="status">{preview.reason === 'Perfil de taxas do TikTok Shop não configurado.'
           ? 'Configure as taxas da sua loja para calcular o preço deste produto.' : preview.reason}</p>}
-        <Button className="op-wizard-save" tone="primary" type="button" disabled={!canSave}
+        <Button className="op-wizard-save" tone="primary" type="button" disabled={!canSave || (!editing && step < 4)}
           onClick={() => void saveProduct()}>{form.busy ? 'Salvando...' : editing ? 'Salvar alterações' : 'Salvar produto'}</Button>
       </aside>
     </div>

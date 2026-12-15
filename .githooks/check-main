@@ -1,0 +1,34 @@
+
+#!/bin/sh
+
+BRANCH=$(git branch --show-current)
+
+[ "$BRANCH" != "main" ] && exit 0
+
+ROOT=$(git rev-parse --show-toplevel)
+
+echo ""
+echo "================================"
+echo " Validando integridade da main"
+echo "================================"
+
+echo ""
+echo "[FRONT] ESLint"
+cd "$ROOT/front" || exit 1
+npm run lint || exit 1
+
+echo ""
+echo "[FRONT] Testes"
+npm test || exit 1
+
+echo ""
+echo "[API] Pytest"
+cd "$ROOT/api" || exit 1
+"$ROOT/api/.venv/Scripts/python.exe" -m pytest --basetemp=C:/tmp/leafa-pytest || exit 1
+
+echo ""
+echo "================================"
+echo " Todas as validacoes passaram!"
+echo "================================"
+
+exit 0

@@ -1,0 +1,4 @@
+#!/bin/sh
+
+ROOT=$(git rev-parse --show-toplevel)
+sh "$ROOT/.githooks/check-main"

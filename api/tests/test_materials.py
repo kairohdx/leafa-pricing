@@ -116,4 +116,4 @@ def test_cost_confirmation_revision_rejects_changed_dependency_set(catalog):
         "purchase_cost": "80.00", "expected_impact_revision": impact["revision"],
     })
     assert stale.status_code == 409
-    assert "mudaram desde a conferência" in stale.json()["message"]
+    assert "lista de produtos afetados mudou desde a conferência" in stale.json()["message"]

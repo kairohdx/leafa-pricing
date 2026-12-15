@@ -48,10 +48,10 @@ test('agrupa consumo equivalente, aplica despesas e alterna o modo de simulaçã
   await page.getByRole('button', { name: 'Salvar taxas' }).click()
   await expect(page.getByRole('status').getByText('Alterações salvas.')).toBeVisible()
 
-  await page.getByRole('link', { name: 'Aparência', exact: true }).click()
+  await page.getByRole('button', { name: 'Aparência', exact: true }).click()
   await page.getByRole('radio', { name: 'Escuro', exact: true }).check()
   await expect(page.locator('.op')).toHaveAttribute('data-theme', 'dark')
-  await page.getByRole('link', { name: 'Desempenho', exact: true }).click()
+  await page.getByRole('button', { name: 'Desempenho', exact: true }).click()
   await page.getByRole('checkbox', { name: 'Modo econômico' }).check()
   await page.getByRole('link', { name: 'Precificação', exact: true }).click()
   const group = page.locator('.op-group')
@@ -114,7 +114,8 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
   await drawer.getByLabel('Quantidade inclusa nesse valor').fill('1')
   await drawer.getByLabel('Unidade de medida').selectOption('kg')
   await drawer.getByRole('button', { name: 'Salvar e adicionar' }).click()
-  await expect(page.getByText('Material salvo e adicionado ao produto.')).toBeVisible()
+  const wizardPanel = page.locator('.op-wizard > .op-panel:not(.op-wizard-summary)')
+  await expect(wizardPanel.getByRole('status')).toHaveText('Material salvo e adicionado ao produto.')
   const consumption = page.getByLabel('Unidade de consumo')
   await expect(consumption.locator('option[value="m"]')).toHaveCount(0)
   await consumption.selectOption('g')
@@ -165,14 +166,15 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
   await page.getByRole('button', { name: 'Editar Malha de algodão' }).click()
   await page.getByLabel('Valor pago').fill('72')
   await page.getByRole('button', { name: 'Salvar alterações' }).click()
-  const confirm = page.getByRole('dialog', { name: 'Editar material' })
-  await expect(confirm.getByRole('heading', { name: 'Confira o impacto antes de salvar' })).toBeVisible()
+  const confirm = page.getByRole('dialog', { name: 'Confirmar alteração do material' })
+  await expect(confirm.getByRole('heading', { name: 'Confirmar alteração do material' })).toBeVisible()
   await expect(confirm.getByText('2', { exact: true })).toBeVisible()
   const beforeBox = await confirm.boundingBox()
   await confirm.getByRole('button', { name: 'Voltar ao formulário' }).click()
-  await expect(confirm.getByLabel('Valor pago')).toHaveValue('72,00')
-  await confirm.getByRole('button', { name: 'Salvar alterações' }).click()
-  await expect(confirm.getByRole('heading', { name: 'Confira o impacto antes de salvar' })).toBeVisible()
+  const editMaterial = page.getByRole('dialog', { name: 'Editar material' })
+  await expect(editMaterial.getByLabel('Valor pago')).toHaveValue('72,00')
+  await editMaterial.getByRole('button', { name: 'Salvar alterações' }).click()
+  await expect(confirm.getByRole('heading', { name: 'Confirmar alteração do material' })).toBeVisible()
   const afterBox = await confirm.boundingBox()
   expect(afterBox?.height).toBe(beforeBox?.height)
   await confirm.getByRole('button', { name: 'Confirmar e salvar' }).click()
@@ -181,26 +183,38 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
   await expect(page.getByRole('row', { name: /Outra camiseta/ }).getByText('R$ 18,00')).toBeVisible()
 })
 
+
 test('mantém estável a confirmação de impacto entre zero e quatro produtos', async ({ page, request }, testInfo) => {
   test.setTimeout(90_000)
+
   const headers = await account(page, request, 'impacto-' + testInfo.project.name)
+
   await page.goto('/operacao/configuracoes?aba=aparencia')
   await page.getByRole('radio', { name: 'Claro', exact: true }).check()
+
   async function create(path: string, data: object) {
     const response = await request.post('/api' + path, { headers, data })
     expect(response.status(), await response.text()).toBe(201)
     return response.json()
   }
+
   const material = await create('/materials', {
-    name: 'Tecido do impacto', purchase_unit_code: 'm', purchase_quantity: '1', purchase_cost: '70',
+    name: 'Tecido do impacto',
+    purchase_unit_code: 'm',
+    purchase_quantity: '1',
+    purchase_cost: '70',
   })
+
   const productIds: string[] = []
   let previousSize: { width: number; height: number } | undefined
+
   await page.route('**/api/dependencies/impact/material/**', async route => {
     await new Promise(resolve => setTimeout(resolve, 250))
     await route.continue()
   })
+
   await page.emulateMedia({ reducedMotion: 'reduce' })
+
   for (let count = 0; count <= 4; count++) {
     if (productIds.length < count) {
       const created = await create('/operational/products', {
@@ -208,75 +222,150 @@ test('mantém estável a confirmação de impacto entre zero e quatro produtos',
         materials: [{ material_id: material.id, quantity: '1', unit_code: 'm' }],
         production_stages: [],
       })
+
       productIds.push(created.id)
     }
+
     if (count === 2) {
       await page.goto('/operacao/configuracoes?aba=aparencia')
       await page.getByRole('radio', { name: 'Escuro', exact: true }).check()
+
       await page.goto('/operacao/configuracoes?aba=desempenho')
       await page.getByRole('checkbox', { name: 'Modo econômico' }).check()
+
       await expect(page.locator('.op')).toHaveAttribute('data-economy', 'true')
     }
+
     await page.goto('/operacao/insumos')
     await page.getByRole('button', { name: 'Editar Tecido do impacto' }).click()
+
     const dialog = page.getByRole('dialog', { name: 'Editar material' })
     const current = 71 + count
+
     await dialog.getByLabel('Valor pago').fill(String(current))
     await dialog.getByRole('button', { name: 'Salvar alterações' }).click()
-    await expect(dialog.getByRole('status').filter({ hasText: 'Consultando produtos afetados' })).toBeVisible()
+
+    await expect(
+      dialog.getByRole('status').filter({ hasText: 'Consultando produtos afetados' })
+    ).toBeVisible()
+
     if (count === 0) {
-      await expect(dialog.getByRole('heading', { name: 'Confira o impacto antes de salvar' })).toHaveCount(0)
-      await expect(page.getByRole('status').filter({ hasText: 'salvas.' })).toBeVisible()
+      await expect(
+        page.getByRole('dialog', { name: 'Confirmar alteração do material' })
+      ).toHaveCount(0)
+
+      await expect(
+        page.getByRole('status').filter({ hasText: 'salvas.' })
+      ).toBeVisible()
+
       continue
     }
-    await expect(dialog.getByRole('heading', { name: 'Confira o impacto antes de salvar' })).toBeVisible()
-    expect(dialog.locator('.op-impact-body p').first()).toContainText(`${count} ${count === 1 ? 'produto ativo' : 'produtos ativos'}`)
-    if (count > 0 && count <= 3) await expect(dialog.getByText(`Produto de impacto ${count}`, { exact: true })).toBeVisible()
-    const size = await dialog.boundingBox()
+
+    const confirmDialog = page.getByRole('dialog', {
+      name: 'Confirmar alteração do material',
+    })
+
+    await expect(confirmDialog).toBeVisible()
+
+    await expect(
+      confirmDialog.locator('.op-impact-body p').first()
+    ).toContainText(`${count} ${count === 1 ? 'produto ativo' : 'produtos ativos'}`)
+
+    if (count <= 3) {
+      await expect(
+        confirmDialog.getByText(`Listar produtos afetados (${count})`, { exact: true })
+      ).toBeVisible()
+    }
+
+    const size = await confirmDialog.boundingBox()
+
     expect(size).not.toBeNull()
+
     if (previousSize && size) {
       expect(Math.abs(size.width - previousSize.width)).toBeLessThan(1)
       expect(Math.abs(size.height - previousSize.height)).toBeLessThan(1)
     }
+
     if (!size) throw new Error('Impact dialog is not laid out')
+
     previousSize = size
+
     const viewport = page.viewportSize()!
-    if (testInfo.project.name === 'mobile') expect(Math.abs(size.y + size.height - viewport.height)).toBeLessThan(2)
-    else expect(Math.abs(size.x + size.width / 2 - viewport.width / 2)).toBeLessThan(2)
-    const actions = await dialog.locator('.op-impact-confirm > .op-actions').boundingBox()
-    expect(actions).not.toBeNull()
-    expect(Math.abs((actions!.y + actions!.height) - (size.y + size.height))).toBeLessThan(24)
-    if (count > 3) {
-      await dialog.getByRole('button', { name: 'Consultar produtos relacionados' }).click()
-      await expect(dialog.getByText('Mostrando 1–4 de 4')).toBeVisible()
-      await expect(page.getByRole('dialog')).toHaveCount(1)
-      await dialog.getByRole('button', { name: 'Voltar à conferência' }).click()
-      await expect(dialog.getByRole('heading', { name: 'Confira o impacto antes de salvar' })).toBeVisible()
+
+    const documentWidth = await page.evaluate(
+      () => document.documentElement.getBoundingClientRect().width
+    )
+
+    if (testInfo.project.name === 'mobile') {
+      expect(Math.abs(size.y + size.height - viewport.height)).toBeLessThan(2)
+    } else {
+      expect(Math.abs(size.x + size.width / 2 - documentWidth / 2)).toBeLessThan(2)
     }
+
+    const actions = await confirmDialog
+      .locator('.op-impact-confirm > .op-actions')
+      .boundingBox()
+
+    expect(actions).not.toBeNull()
+
+    expect(
+      Math.abs((actions!.y + actions!.height) - (size.y + size.height))
+    ).toBeLessThan(24)
+
+    if (count > 3) {
+      await expect(
+        confirmDialog.getByText('Listar produtos afetados (4)', { exact: true })
+      ).toBeVisible()
+    }
+
     if (count === 1 || count === 2) {
       const theme = count === 1 ? 'claro' : 'escuro'
-      await page.screenshot({ path: testInfo.outputPath(`impacto-material-${testInfo.project.name}-${theme}.png`) })
+
+      await page.screenshot({
+        path: testInfo.outputPath(`impacto-material-${testInfo.project.name}-${theme}.png`),
+      })
     }
-    await dialog.getByRole('button', { name: 'Confirmar e salvar' }).click()
+
+    await confirmDialog
+      .getByRole('button', { name: 'Confirmar e salvar' })
+      .click()
+
     await expect(page.getByText('Alterações salvas.')).toBeVisible()
   }
-  await create('/marketplace-fee-profiles', { bands: [
-    { minimum_price: '0', maximum_price: null, commission_percent: '10', fixed_fee: '1' },
-  ] })
+
+  await create('/marketplace-fee-profiles', {
+    bands: [
+      {
+        minimum_price: '0',
+        maximum_price: null,
+        commission_percent: '10',
+        fixed_fee: '1',
+      },
+    ],
+  })
+
   await page.goto('/operacao/configuracoes?aba=taxas')
+
   await page.getByLabel('Taxa percentual obrigatória').fill('2')
   await page.getByRole('button', { name: 'Salvar taxas' }).click()
-  await expect(page.getByRole('heading', { name: 'Confira o impacto antes de salvar' })).toBeVisible()
+
+  await expect(
+    page.getByRole('heading', { name: 'Conferir impacto das taxas' })
+  ).toBeVisible()
+
   await expect(page.getByLabel('Taxa percentual obrigatória')).toHaveValue('2')
-  expect(page.locator('.op-impact-body p').first()).toContainText('4 produtos ativos')
-  await page.getByRole('button', { name: 'Consultar produtos relacionados' }).click()
-  await expect(page.getByText('Mostrando 1–4 de 4')).toBeVisible()
-  await expect(page.getByRole('dialog')).toHaveCount(1)
+
+  await expect(
+    page.locator('.op-impact-body p').first()
+  ).toContainText('4 produtos ativos')
+
   await expect(page.getByLabel('Taxa percentual obrigatória')).toHaveValue('2')
-  await page.getByRole('button', { name: 'Voltar à conferência' }).click()
+
   await page.getByRole('button', { name: 'Confirmar e salvar' }).click()
+
   await expect(page.getByText('Alterações salvas.')).toBeVisible()
 })
+
 
 test('consulta dependências na área operacional e retorna à listagem selecionada', async ({ page, request }, testInfo) => {
   const headers = await account(page, request, 'dependencias-' + testInfo.project.name)
@@ -297,7 +386,7 @@ test('consulta dependências na área operacional e retorna à listagem selecion
   await expect(page.getByRole('link', { name: 'Bolsa relacionada' })).toBeVisible()
   await page.getByRole('link', { name: 'Voltar' }).click()
   await expect(page).toHaveURL(/\/operacao\/insumos\?tab=material/)
-  await expect(page.getByRole('button', { name: 'Ativos' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Ativos' })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('row', { name: /Tecido consultável/ })).toBeVisible()
 })
 

@@ -294,11 +294,11 @@ export function Status({ loading, error, retry, message, loadingMessage, stale, 
 export function ResultMessage({ message, onExpire }: { message?: string; onExpire?: (message: string) => void }) {
   const [visible, setVisible] = useState(Boolean(message))
   useEffect(() => {
-    if (!message) { setVisible(false); return }
-    setVisible(true)
+    if (!message) { setTimeout(() => setVisible(false), 0); return }
+    setTimeout(() => setVisible(true), 0)
     const timeout = window.setTimeout(() => {
       setVisible(false)
-      onExpire?.('')
+      onExpire?.('') 
     }, 4000)
     return () => window.clearTimeout(timeout)
   }, [message, onExpire])
@@ -345,7 +345,7 @@ function Layer({ title, children, onClose, dirty, busy, drawer = false }: LayerP
       setConfirmClose(true)
     } else onClose()
   }
-  return <dialog ref={dialog} className={drawer ? 'op-layer op-drawer' : 'op-layer op-dialog'} aria-labelledby={id} aria-modal="true"
+  return <dialog ref={dialog} className={drawer ? 'op-layer op-drawer' : 'op-layer op-dialog'} aria-labelledby={id} aria-label={title} aria-modal="true"
     onCancel={event => { event.preventDefault(); close() }}>
     <header><h2 id={id}>{title}</h2><Button tone="tertiary" className="op-icon" aria-label="Fechar" disabled={busy} onClick={close}><X size={20} /></Button></header>
     <div className="op-layer-content">
