@@ -13,15 +13,17 @@ async function register(request: APIRequestContext, tag: string) {
   const { access_token: token } = await login.json()
   return { email, token: token as string }
 }
-async function login(page: Page, email: string, secret = password) {
+async function login(page: Page, email: string, secret = password, openLegacy = true) {
   await page.goto('/login')
   await page.getByLabel('Email', { exact: true }).fill(email)
   await page.getByLabel('Senha', { exact: true }).fill(secret)
   await page.getByRole('button', { name: 'Entrar na minha conta' }).click()
-  // Login may restore a protected destination left by the previous session.
+  // Legacy account scenarios navigate there explicitly after authentication.
   await expect(page.getByRole('button', { name: 'Sair da conta' })).toBeVisible()
-  await page.goto('/')
-  await expect(page.getByRole('button', { name: 'Sair da conta' })).toBeVisible()
+  if (openLegacy) {
+    await page.goto('/admin')
+    await expect(page.getByRole('button', { name: 'Sair da conta' })).toBeVisible()
+  }
 }
 
 test('cadastro público, empresa, perfil e troca de senha', async ({ page, request }, testInfo) => {
@@ -41,7 +43,8 @@ test('cadastro público, empresa, perfil e troca de senha', async ({ page, reque
   await expect(page.getByLabel('Email', { exact: true })).toHaveValue(email)
   await page.getByLabel('Senha', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Entrar na minha conta' }).click()
-  await expect(page.getByRole('heading', { name: /Olá, Joana/ })).toBeVisible()
+  await expect(page).toHaveURL(/\/operacao/)
+  await expect(page.getByRole('heading', { name: 'O que vamos fazer hoje?' })).toBeVisible()
   await page.goto('/empresa')
   await page.getByRole('button', { name: 'Editar empresa' }).click()
   await page.getByLabel('Nome da empresa', { exact: true }).fill('Ateliê Atualizado')
@@ -149,7 +152,7 @@ test('operador sem acesso ao administrador: redirecionado, isolamento e revogaç
   await page.goto(`/usuarios/${foreignId}`)
   await expect(page.getByRole('alert')).toContainText('Não encontramos este registro')
   await page.getByRole('button', { name: 'Sair da conta' }).click()
-  await login(page, `op-${first.email}`)
+  await login(page, `op-${first.email}`, password, false)
   await page.goto('/usuarios')
   await expect(page).toHaveURL(/\/operacao/)
   await page.goto('/empresa')

@@ -7,6 +7,7 @@ async function login(page: Page, email: string) {
   await page.getByLabel('Senha', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Entrar na minha conta' }).click()
   await expect(page.getByRole('button', { name: 'Sair da conta' })).toBeVisible()
+  await expect(page).toHaveURL(/\/operacao/)
 }
 async function account(page: Page, request: APIRequestContext, tag: string) {
   const slug = `${tag}-${Date.now()}-${Math.floor(Math.random() * 10000)}`

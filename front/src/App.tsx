@@ -22,6 +22,7 @@ import { AuditPage, AuditDetailPage } from './pages/reporting/Audit'
 import { DependenciesPage } from './pages/Dependencies'
 
 const OperationalRoutes = lazy(() => import('./operational/OperationalRoutes'))
+export const DEFAULT_AUTHENTICATED_PATH = '/operacao'
 
 function Protected() {
   const auth = useAuth()
@@ -30,12 +31,7 @@ function Protected() {
 }
 function LoginRoute() {
   const auth = useAuth()
-  const { identity } = auth
-  const location = useLocation()
-  const from: unknown = location.state?.from
-  const defaultTarget = identity?.user.role === 'operator' ? '/operacao' : '/'
-  const target = typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') && from !== '/login' ? from : defaultTarget
-  return auth.status === 'authenticated' ? <Navigate to={target} replace /> : <Login />
+  return auth.status === 'authenticated' ? <Navigate to={DEFAULT_AUTHENTICATED_PATH} replace /> : <Login />
 }
 function AdminOnly() {
   const { identity } = useAuth()
@@ -55,14 +51,15 @@ export function App() {
   if (auth.status === 'error') return <main className="standalone"><h1>Não foi possível carregar seu espaço.</h1><Feedback message={auth.message} error /><button className="button primary" onClick={auth.retry}>Tentar novamente</button></main>
   return <Routes>
     <Route path="/login" element={<LoginRoute />} />
-    <Route path="/cadastro" element={auth.status === 'authenticated' ? <Navigate to="/" replace /> : <Register />} />
+    <Route path="/cadastro" element={auth.status === 'authenticated' ? <Navigate to={DEFAULT_AUTHENTICATED_PATH} replace /> : <Register />} />
     <Route element={<Protected />}>
       <Route path="operacao/*" element={<Suspense fallback={<main className="standalone"><Feedback message="Preparando seu espaço..." /></main>}>
         <OperationalRoutes />
       </Suspense>} />
+      <Route index element={<Navigate to={DEFAULT_AUTHENTICATED_PATH} replace />} />
       <Route element={<AdminLayout />}>
+      <Route path="admin" element={<Overview />} />
       <Route path="dependencias/:kind/:id" element={<DependenciesPage />} />
-      <Route index element={<Overview />} />
       <Route path="indicadores" element={<AnalyticsPage />} />
       <Route path="empresa" element={<CompanyPage />} />
       <Route path="perfil" element={<ProfilePage />} />

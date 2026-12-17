@@ -69,7 +69,7 @@ function Workspace({ userId, company, isAdmin }: { userId: string; company: stri
         <span className="op-company">{company}</span>
         <nav aria-label="Menu operacional">{entries.map(({ name, to, icon: Icon }) =>
           <NavLink end={to === '/operacao'} to={to} key={to}><Icon size={18} aria-hidden="true" /><span>{name}</span></NavLink>)}</nav>
-        {isAdmin && <Link className="op-admin" to="/">Administração <ChevronRight size={16} aria-hidden="true" /></Link>}
+        {isAdmin && <Link className="op-admin" to="/admin">Administração <ChevronRight size={16} aria-hidden="true" /></Link>}
         <button className="op-signout" onClick={signOut} disabled={busy} aria-label={busy ? 'Saindo' : 'Sair da conta'} title="Sair da conta"><LogOut size={18} aria-hidden="true" /><span>Sair da conta</span></button>
         {error && <Feedback message={`Não foi possível encerrar a sessão. ${error}`} error />}
       </aside>

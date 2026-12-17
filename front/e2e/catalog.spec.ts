@@ -11,7 +11,8 @@ async function account(page: Page, request: APIRequestContext, tag: string) {
   await page.getByLabel('Senha', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Entrar na minha conta' }).click()
   await expect(page.getByRole('button', { name: 'Sair da conta' })).toBeVisible()
-  await page.goto('/')
+  await expect(page).toHaveURL(/\/operacao/)
+  await page.goto('/admin')
   await expect(page.getByRole('heading', { name: /Olá, Carla/ })).toBeVisible()
   const token = await page.evaluate(() => JSON.parse(sessionStorage.getItem('leafa.session')!).access_token as string)
   return { headers: { Authorization: `Bearer ${token}` }, email }
@@ -45,7 +46,14 @@ test('material e embalagens: precisão, unidades, edição, arquivo e restauraç
   await expect(page.getByLabel('Unidade de compra').locator('option[value="m"]')).toHaveCount(0)
   await page.getByLabel('Observações').fill('Material de teste')
   await page.getByLabel('SKU', { exact: true }).fill('')
-  await page.getByRole('button', { name: 'Salvar material' }).click()
+  const materialResponsePromise = page.waitForResponse((response) =>
+    response.request().method() === 'PATCH' && response.url().endsWith(`/api/materials/${materialId}`),
+  )
+  const [materialResponse] = await Promise.all([
+    materialResponsePromise,
+    page.getByRole('button', { name: 'Salvar material' }).click(),
+  ])
+  expect(materialResponse.ok()).toBe(true)
   expect((await (await request.get(`/api/materials/${materialId}`, { headers })).json()).sku).toBeNull()
   await page.getByRole('link', { name: 'Nova embalagem' }).click()
   await page.getByLabel('Nome da embalagem').fill('Pacote 500 g')
@@ -96,7 +104,14 @@ test('serviços: valores exatos, filtros, paginação e histórico', async ({ pa
   await page.getByRole('button', { name: 'Editar serviço' }).click()
   await page.getByLabel('Preço base').fill('0')
   await page.getByLabel('Descrição').fill('')
-  await page.getByRole('button', { name: 'Salvar serviço' }).click()
+  const serviceResponsePromise = page.waitForResponse((response) =>
+    response.request().method() === 'PATCH' && response.url().endsWith(`/api/services/${serviceId}`),
+  )
+  const [serviceResponse] = await Promise.all([
+    serviceResponsePromise,
+    page.getByRole('button', { name: 'Salvar serviço' }).click(),
+  ])
+  expect(serviceResponse.ok()).toBe(true)
   expect((await (await request.get(`/api/services/${serviceId}`, { headers })).json()).description).toBeNull()
   await page.getByRole('link', { name: 'Voltar ao catálogo' }).click()
   await expect(page.getByLabel('Paginação')).toContainText('11 registros')
@@ -178,6 +193,7 @@ test('operador consulta catálogo sem cadastrar; acesso ao cadastro redirecionad
   await page.getByLabel('Senha', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Entrar na minha conta' }).click()
   await expect(page.getByRole('button', { name: 'Sair da conta' })).toBeVisible()
+  await expect(page).toHaveURL(/\/operacao/)
   await page.goto(`/materiais/${ownId}`)
   await expect(page).toHaveURL(/\/operacao/)
   await page.goto('/produtos/novo')

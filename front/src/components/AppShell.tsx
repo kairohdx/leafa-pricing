@@ -29,7 +29,7 @@ export function AppShell() {
   function navigation() {
     return <><div className="sidebar-brand"><span className="brand-icon"><Leaf size={24} /></span><span>leafa<small>PRICING</small></span></div>
       <p className="nav-heading">SEU NEGÓCIO</p><nav aria-label="Navegação principal">
-        <NavLink end to="/" onClick={closeMenu}><LayoutDashboard size={19} />Visão geral</NavLink>
+        <NavLink end to="/admin" onClick={closeMenu}><LayoutDashboard size={19} />Visão geral</NavLink>
         <NavLink to="/operacao" onClick={closeMenu}><Leaf size={19} />Área operacional</NavLink>
         <NavLink to="/indicadores" onClick={closeMenu}><LayoutDashboard size={19} />Indicadores</NavLink>
         <NavLink to="/materiais" onClick={closeMenu}><Package size={19} />Materiais</NavLink>
