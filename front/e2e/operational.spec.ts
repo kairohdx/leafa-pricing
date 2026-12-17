@@ -207,6 +207,7 @@ test('mantém estável a confirmação de impacto entre zero e quatro produtos',
 
   const productIds: string[] = []
   let previousSize: { width: number; height: number } | undefined
+  let previousCount: number | undefined
 
   await page.route('**/api/dependencies/impact/material/**', async route => {
     await new Promise(resolve => setTimeout(resolve, 250))
@@ -279,6 +280,72 @@ test('mantém estável a confirmação de impacto entre zero e quatro produtos',
 
     const size = await confirmDialog.boundingBox()
 
+    const diagnostic = await confirmDialog.evaluate((dialog, context) => {
+      const lineTargets = [
+        ...dialog.querySelectorAll('.op-impact-body p, .op-impact-trigger, .op-actions button'),
+      ]
+      const textDetails = lineTargets.map(element => {
+        const style = getComputedStyle(element)
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        const fragments = [...range.getClientRects()]
+        const lineRects = [...new Set(fragments.map(rect => rect.y))].map(y => {
+          const line = fragments.filter(rect => rect.y === y)
+          const left = Math.min(...line.map(rect => rect.left))
+          const right = Math.max(...line.map(rect => rect.right))
+          const top = Math.min(...line.map(rect => rect.top))
+          const bottom = Math.max(...line.map(rect => rect.bottom))
+          return { x: left, y: top, width: right - left, height: bottom - top }
+        })
+        const rect = element.getBoundingClientRect()
+        return {
+          tag: element.tagName.toLowerCase(),
+          className: typeof element.className === 'string' ? element.className : '',
+          text: element.textContent?.trim() ?? '',
+          fontFamily: style.fontFamily,
+          fontSize: style.fontSize,
+          fontWeight: style.fontWeight,
+          lineHeight: style.lineHeight,
+          width: rect.width,
+          height: rect.height,
+          lineRects,
+        }
+      })
+
+      return {
+        currentCount: context.currentCount,
+        previousCount: context.previousCount,
+        currentBox: context.currentBox,
+        previousBox: context.previousBox,
+        widthDifference: context.currentBox && context.previousBox
+          ? Math.abs(context.currentBox.width - context.previousBox.width)
+          : null,
+        heightDifference: context.currentBox && context.previousBox
+          ? Math.abs(context.currentBox.height - context.previousBox.height)
+          : null,
+        viewport: {
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          documentWidth: document.documentElement.getBoundingClientRect().width,
+          devicePixelRatio: window.devicePixelRatio,
+        },
+        fonts: {
+          status: document.fonts.status,
+          checkSystemUi: document.fonts.check('15px system-ui'),
+          checkSansSerif: document.fonts.check('15px sans-serif'),
+        },
+        dialogText: (dialog as HTMLDialogElement).innerText,
+        textDetails,
+      }
+    }, {
+      currentCount: count,
+      previousCount,
+      currentBox: size,
+      previousBox: previousSize,
+    })
+
+    console.log(`[impact-modal-diagnostic] ${JSON.stringify(diagnostic)}`)
+
     expect(size).not.toBeNull()
 
     if (previousSize && size) {
@@ -289,6 +356,7 @@ test('mantém estável a confirmação de impacto entre zero e quatro produtos',
     if (!size) throw new Error('Impact dialog is not laid out')
 
     previousSize = size
+    previousCount = count
 
     const viewport = page.viewportSize()!
 
