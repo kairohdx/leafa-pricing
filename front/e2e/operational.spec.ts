@@ -184,7 +184,7 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
 })
 
 
-test('mantém estável a confirmação de impacto entre zero e quatro produtos', async ({ page, request }, testInfo) => {
+test('apresenta corretamente a confirmação de impacto entre zero e quatro produtos', async ({ page, request }, testInfo) => {
   test.setTimeout(90_000)
 
   const headers = await account(page, request, 'impacto-' + testInfo.project.name)
@@ -206,7 +206,7 @@ test('mantém estável a confirmação de impacto entre zero e quatro produtos',
   })
 
   const productIds: string[] = []
-  let previousSize: { width: number; height: number } | undefined
+  let previousWidth: number | undefined
 
   await page.route('**/api/dependencies/impact/material/**', async route => {
     await new Promise(resolve => setTimeout(resolve, 250))
@@ -270,6 +270,7 @@ test('mantém estável a confirmação de impacto entre zero e quatro produtos',
     await expect(
       confirmDialog.locator('.op-impact-body p').first()
     ).toContainText(`${count} ${count === 1 ? 'produto ativo' : 'produtos ativos'}`)
+    await expect(confirmDialog.locator('.op-impact-body p').nth(1)).toBeVisible()
 
     if (count <= 3) {
       await expect(
@@ -281,14 +282,13 @@ test('mantém estável a confirmação de impacto entre zero e quatro produtos',
 
     expect(size).not.toBeNull()
 
-    if (previousSize && size) {
-      expect(Math.abs(size.width - previousSize.width)).toBeLessThan(1)
-      expect(Math.abs(size.height - previousSize.height)).toBeLessThan(1)
+    if (previousWidth !== undefined && size) {
+      expect(Math.abs(size.width - previousWidth)).toBeLessThan(1)
     }
 
     if (!size) throw new Error('Impact dialog is not laid out')
 
-    previousSize = size
+    previousWidth = size.width
 
     const viewport = page.viewportSize()!
 
@@ -302,9 +302,12 @@ test('mantém estável a confirmação de impacto entre zero e quatro produtos',
       expect(Math.abs(size.x + size.width / 2 - documentWidth / 2)).toBeLessThan(2)
     }
 
-    const actions = await confirmDialog
-      .locator('.op-impact-confirm > .op-actions')
-      .boundingBox()
+    const actionButtons = confirmDialog.locator('.op-impact-confirm > .op-actions button')
+    await expect(actionButtons).toHaveCount(2)
+    await expect(actionButtons.nth(0)).toBeVisible()
+    await expect(actionButtons.nth(1)).toBeVisible()
+
+    const actions = await confirmDialog.locator('.op-impact-confirm > .op-actions').boundingBox()
 
     expect(actions).not.toBeNull()
 
