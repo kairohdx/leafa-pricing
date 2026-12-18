@@ -469,6 +469,64 @@ test('consulta dependências na área operacional e retorna à listagem selecion
   await expect(page.getByRole('row', { name: /Tecido consultável/ })).toBeVisible()
 })
 
+test('mantém a aba da simulação sincronizada ao selecionar produto e alternar para a listagem', async ({ page, request }, testInfo) => {
+  const headers = await account(page, request, 'abas-simulacao-' + testInfo.project.name)
+  const ruleResponse = await request.post('/api/pricing-rules', { headers, data: {
+    name: 'Regra de navegação', strategy_key: 'markup_percent', parameters: { percentage: '30' },
+  } })
+  expect(ruleResponse.status(), await ruleResponse.text()).toBe(201)
+  const rule = await ruleResponse.json()
+  const productResponse = await request.post('/api/operational/products', { headers, data: {
+    name: 'Produto para simular', sku: 'SIM-ABA', pricing_rule_id: rule.id, materials: [], production_stages: [],
+  } })
+  expect(productResponse.status(), await productResponse.text()).toBe(201)
+  const product = await productResponse.json()
+
+  await page.goto('/operacao/precificacao')
+  const tabs = page.getByRole('navigation', { name: 'Simulações de preço' })
+  const listingTab = tabs.getByRole('button', { name: 'Preços dos produtos' })
+  const customTab = tabs.getByRole('button', { name: 'Simulação personalizada' })
+  await expect(listingTab).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByLabel('Buscar produto ou SKU')).toBeVisible()
+
+  await customTab.click()
+  await expect(page).toHaveURL(/aba=personalizada/)
+  await page.getByLabel('Buscar produto ou SKU').fill('SIM-ABA')
+  await page.getByRole('button', { name: /Produto para simular/ }).click()
+  await expect(page).toHaveURL(new RegExp(`produto=${product.id}.*aba=personalizada|aba=personalizada.*produto=${product.id}`))
+  await expect(customTab).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { name: 'Parâmetros da simulação' })).toBeVisible()
+  const announced = page.getByLabel('Preço anunciado')
+  const discount = page.getByLabel('Desconto da promoção')
+  const goal = page.getByRole('textbox', { name: 'Ganho desejado' })
+  await announced.fill('47,50')
+  await discount.fill('12')
+  await goal.fill('8,25')
+
+  await listingTab.click()
+  await expect(page).toHaveURL(new RegExp(`produto=${product.id}`))
+  await expect(listingTab).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByLabel('Buscar produto ou SKU')).toBeVisible()
+
+  await customTab.click()
+  await expect(page).toHaveURL(new RegExp(`produto=${product.id}.*aba=personalizada|aba=personalizada.*produto=${product.id}`))
+  await expect(customTab).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { name: 'Parâmetros da simulação' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Produto para simular' })).toBeVisible()
+  await expect(page.getByLabel('Preço anunciado')).toHaveValue('47,50')
+  await expect(page.getByLabel('Desconto da promoção')).toHaveValue('12')
+  await expect(page.getByRole('textbox', { name: 'Ganho desejado' })).toHaveValue('8,25')
+
+  await listingTab.click()
+  await page.getByRole('button', { name: /Produto para simular/ }).click()
+  await page.getByRole('link', { name: 'Simular preço' }).click()
+  await expect(page).toHaveURL(new RegExp(`produto=${product.id}.*aba=personalizada|aba=personalizada.*produto=${product.id}`))
+  await expect(page.getByRole('heading', { name: 'Parâmetros da simulação' })).toBeVisible()
+  await expect(page.getByLabel('Preço anunciado')).toHaveValue('')
+  await expect(page.getByLabel('Desconto da promoção')).toHaveValue('25')
+  await expect(page.getByRole('textbox', { name: 'Ganho desejado' })).toHaveValue('')
+})
+
 test('preserva a simulação personalizada durante recálculos lentos nos temas e larguras operacionais', async ({ page, request }, testInfo) => {
   test.setTimeout(90_000)
   const headers = await account(page, request, 'simulacao-estavel-' + testInfo.project.name)

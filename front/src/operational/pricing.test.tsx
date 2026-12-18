@@ -232,7 +232,7 @@ it('keeps the custom simulation layout while a product selected by URL is loadin
     return fallback(path)
   })
 
-  mount(false, '/?produto=pending')
+  mount(false, '/?aba=personalizada&produto=pending')
   const result = await screen.findByRole('region', { name: 'Resultado da simulação' })
   expect(screen.getByRole('heading', { name: 'Parâmetros da simulação' })).toBeInTheDocument()
   expect(within(result).getByText('Preço mínimo para anunciar')).toBeInTheDocument()

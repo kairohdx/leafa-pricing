@@ -103,7 +103,7 @@ function DiscountLimits({ item }: { item: PreviewItem }) {
   </div>
 }
 
-function GroupDetails({ group, applied, expenses, stale }: { group: Group; applied: AppliedScenario; expenses: Expense[]; stale: () => void }) {
+function GroupDetails({ group, applied, expenses, stale, onStartSimulation }: { group: Group; applied: AppliedScenario; expenses: Expense[]; stale: () => void; onStartSimulation: (productId: string) => void }) {
   const [tab, setTab] = useState<'discounts' | 'expenses'>('discounts')
   const [detailDiscount, setDetailDiscount] = useState<string>()
   const [detailScenario, setDetailScenario] = useState<string>()
@@ -135,7 +135,7 @@ function GroupDetails({ group, applied, expenses, stale }: { group: Group; appli
         <button type="button" aria-pressed={!comparing} onClick={() => setTab('discounts')}>Descontos</button>
         <button type="button" aria-pressed={comparing} onClick={() => setTab('expenses')}>Comparar despesas</button>
       </div>
-      <Link className="op-button op-tertiary op-table-action" to={'?produto=' + group.product_id}>
+      <Link className="op-button op-tertiary op-table-action" to={'?aba=personalizada&produto=' + group.product_id} onClick={event => { event.preventDefault(); onStartSimulation(group.product_id) }}>
         <Calculator size={14} aria-hidden="true" />Simular preço
       </Link>
     </div>
@@ -200,7 +200,7 @@ function GroupDetails({ group, applied, expenses, stale }: { group: Group; appli
   </div>
 }
 
-function ProductsPricing({ profile }: { profile?: FeeProfile }) {
+function ProductsPricing({ profile, onStartSimulation }: { profile?: FeeProfile; onStartSimulation: (productId: string) => void }) {
   const { economy, simulation } = usePreferences()
   const [search, setSearch] = useState('')
   const [manualSearch, setManualSearch] = useState('')
@@ -305,7 +305,7 @@ function ProductsPricing({ profile }: { profile?: FeeProfile }) {
                 retry={memberList.status === 404 ? refreshGroups : memberList.reload} loadingMessage="Carregando produtos..." />
               {memberList.data && !memberList.error && <><ul>{memberList.data.items.map(product => <li key={product.id}>
                 <span>{product.name}{product.sku && <small> · {product.sku}</small>}</span>
-                <Link to={'?produto=' + product.id}>Simular preço</Link>
+                <Link to={'?aba=personalizada&produto=' + product.id} onClick={event => { event.preventDefault(); onStartSimulation(product.id) }}>Simular preço</Link>
               </li>)}</ul><Pager page={memberList.data} onChange={setMemberPage} /></>}
             </section>}
           </div>
@@ -313,7 +313,7 @@ function ProductsPricing({ profile }: { profile?: FeeProfile }) {
             setSelected(undefined)
             setGroupMessage('A composição mudou. A lista de preços foi atualizada.')
             result.reload()
-          }} />}
+          }} onStartSimulation={onStartSimulation} />}
         </article>
       })}
     </div>}
@@ -351,6 +351,24 @@ type CustomPricingDraft = {
   names: string[]
   override: boolean
   rule: RuleConfiguration
+}
+
+function customDraftKey(productId: string) { return `leafa.operational.custom-pricing.${productId}` }
+
+function readCustomDraft(productId: string, empty: CustomPricingDraft): { draft: CustomPricingDraft; explicit: string } {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(customDraftKey(productId)) || 'null') as (Partial<CustomPricingDraft> & { explicit?: unknown }) | null
+    if (!saved || typeof saved !== 'object') return { draft: empty, explicit: '' }
+    const { explicit, ...draft } = saved
+    return { draft: { ...empty, ...draft }, explicit: typeof explicit === 'string' ? explicit : '' }
+  } catch {
+    return { draft: empty, explicit: '' }
+  }
+}
+
+function writeCustomDraft(productId: string, draft: CustomPricingDraft, explicit: string) {
+  try { sessionStorage.setItem(customDraftKey(productId), JSON.stringify({ ...draft, explicit })) }
+  catch { /* Keep the draft in component state for the current visit. */ }
 }
 
 type ResultStateKind = 'updated' | 'loading' | 'incomplete' | 'stale' | 'error' | 'ready'
@@ -408,8 +426,10 @@ function CustomPricing({ product, profile, onChooseAnother }: {
     override: false,
     rule: { strategy_key: 'markup_percent', parameters: { percentage: '', rounding: 'none' } },
   }
-  const [draft, setDraft] = useState<CustomPricingDraft>(empty)
-  const [explicit, setExplicit] = useState('')
+  const [saved] = useState(() => readCustomDraft(product.id, empty))
+  const [draft, setDraft] = useState<CustomPricingDraft>(saved.draft)
+  const [explicit, setExplicit] = useState(saved.explicit)
+  useEffect(() => { writeCustomDraft(product.id, draft, explicit) }, [product.id, draft, explicit])
   const change = <K extends keyof typeof draft>(key: K, value: typeof draft[K]) => setDraft(current => ({ ...current, [key]: value }))
   const options = profile?.conditional_expenses || []
   const discount = percent(draft.discount)
@@ -511,9 +531,13 @@ function CustomPricing({ product, profile, onChooseAnother }: {
 export function Pricing() {
   const [params, setParams] = useSearchParams()
   const productId = params.get('produto')
-  const custom = Boolean(productId || params.get('aba') === 'personalizada')
+  const custom = params.get('aba') === 'personalizada'
   const profile = useQuery<FeeProfile[]>('/marketplace-fee-profiles')
   const product = useQuery<ProductChoice>(productId ? '/products/' + encodeURIComponent(productId) : null)
+  function startSimulation(id: string) {
+    try { sessionStorage.removeItem(customDraftKey(id)) } catch { /* Continue navigation when storage is unavailable. */ }
+    setParams({ aba: 'personalizada', produto: id })
+  }
   return <div className="op-pricing">
     <header className="op-heading"><h1>Precificação</h1><p>Consulte os preços calculados e os ganhos estimados.</p></header>
     <QueryTabs
@@ -532,7 +556,7 @@ export function Pricing() {
         ? product.data ? <CustomPricing key={productId} product={product.data} profile={profile.data?.[0]}
           onChooseAnother={() => setParams({ aba: 'personalizada' })} />
           : <CustomPricingPending loading={product.loading} error={product.error} retry={product.reload} />
-        : <ProductPicker onPick={choice => setParams({ produto: choice.id })} />}
-    </> : <ProductsPricing profile={profile.data?.[0]} />}
+        : <ProductPicker onPick={choice => setParams({ aba: 'personalizada', produto: choice.id })} />}
+    </> : <ProductsPricing profile={profile.data?.[0]} onStartSimulation={startSimulation} />}
   </div>
 }

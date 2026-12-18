@@ -407,7 +407,8 @@ export function QueryTabs({
 
   function selectTab(value: string) {
     const next = new URLSearchParams(params)
-    next.set(param, value)
+    if (value === defaultValue) next.delete(param)
+    else next.set(param, value)
 
     for (const key of clearParams) {
       next.delete(key)
