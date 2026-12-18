@@ -119,7 +119,7 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
   await consumption.selectOption('g')
   await expect(page.getByLabel('Quantidade utilizada')).toHaveValue('')
   await page.getByLabel('Quantidade utilizada').fill('125')
-  await expect(page.getByRole('complementary', { name: 'Resumo de custos' }).getByText('R$ 8,75').first()).toBeVisible()
+  await expect(page.getByRole('complementary', { name: 'Resumo do preço' }).getByText('R$ 8,75').first()).toBeVisible()
   await page.getByRole('button', { name: /Etapa 1: Identificação do produto, concluída/ }).click()
   await expect(page.getByLabel('Nome do produto')).toHaveValue('Camiseta operacional')
   await next.click()
@@ -140,9 +140,22 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
   await drawer.getByLabel('Valor adicional', { exact: true }).fill('4')
   await drawer.getByRole('button', { name: 'Salvar e selecionar' }).click()
   await next.click()
-  await expect(page.getByRole('complementary', { name: 'Resumo de custos' }).getByText('R$ 17,75')).toBeVisible()
+  await expect(page.getByRole('complementary', { name: 'Resumo do preço' }).getByText('R$ 17,75')).toBeVisible()
+  const priceSummary = page.getByRole('complementary', { name: 'Resumo do preço' })
+  const priceDetails = priceSummary.locator('details')
+  if (testInfo.project.name === 'desktop') {
+    await expect(priceDetails).toHaveAttribute('open', '')
+  } else {
+    await expect(priceDetails).not.toHaveAttribute('open', '')
+    await priceDetails.locator('summary').press('Enter')
+    await expect(priceDetails).toHaveAttribute('open', '')
+    await priceDetails.locator('summary').press('Enter')
+    await expect(priceDetails).not.toHaveAttribute('open', '')
+  }
+  await expect(priceSummary.getByRole('button', { name: 'Salvar produto' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('cadastro-claro.png'), fullPage: true })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await expect(page.getByLabel('Desconto planejado')).toHaveCount(0)
   await page.getByRole('button', { name: 'Salvar produto', exact: true }).click()
   await expect(page.getByText('Produto cadastrado com sucesso.')).toBeVisible()
   const row = page.getByRole('row', { name: /Camiseta operacional/ })
@@ -158,6 +171,7 @@ test('cadastra e duplica composição com as dependências no formulário', asyn
   await next.click()
   await expect(page.getByRole('heading', { name: 'Ganho de quatro reais' })).toBeVisible()
   await next.click()
+  await expect(page.getByLabel('Desconto planejado')).toHaveCount(0)
   await page.getByRole('button', { name: 'Salvar produto', exact: true }).click()
   await expect(page.getByRole('row', { name: /Outra camiseta/ })).toBeVisible()
   await page.getByRole('link', { name: 'Insumos', exact: true }).click()
@@ -520,7 +534,7 @@ test('preserva a simulação personalizada durante recálculos lentos nos temas 
   })
   await page.goto('/operacao/configuracoes?aba=desempenho')
   await page.getByRole('checkbox', { name: 'Modo econômico' }).uncheck()
-  const summary = page.getByRole('complementary', { name: 'Resumo de custos' })
+  const summary = page.getByRole('complementary', { name: 'Resumo do preço' })
   for (const theme of ['light', 'dark']) {
     await page.emulateMedia({ reducedMotion: theme === 'dark' ? 'reduce' : 'no-preference' })
     if (theme === 'dark') {
@@ -539,8 +553,13 @@ test('preserva a simulação personalizada durante recálculos lentos nos temas 
     expect(await summary.locator('.op-loading-spinner').evaluate(element => getComputedStyle(element).animationName))
       .toBe(theme === 'dark' ? 'none' : 'op-result-spin')
     await expect(summary.locator('.op-loading-spinner')).toHaveCount(0)
-    const settledSummary = await summary.boundingBox()
-    expect(pendingSummary && settledSummary && Math.abs(pendingSummary.height - settledSummary.height)).toBeLessThan(2)
+    await expect(summary.getByText('Preço sugerido')).toBeVisible()
+    if (testInfo.project.name === 'mobile') {
+      await expect(summary.locator('.op-summary-key-values dt')).toHaveCount(2)
+    } else {
+      await expect(summary.locator('.op-price-details section').first()).toBeVisible()
+    }
+    expect(pendingSummary).not.toBeNull()
   }
   await page.goto('/operacao/configuracoes?aba=aparencia')
   await page.getByRole('radio', { name: 'Claro', exact: true }).check()

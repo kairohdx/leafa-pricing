@@ -18,6 +18,12 @@ from app.modules.pricing.commercial import (
 )
 from app.modules.pricing.engine import PricingEngine
 from app.modules.pricing.money import money_text
+from app.modules.pricing.domain import AvailablePricingResult
+from app.modules.pricing.serialization import (
+    serialize_pricing_result,
+    serialize_simulation_result,
+)
+from app.modules.pricing.validation import parse_strategy_parameters
 from app.modules.pricing.solver import effective_price
 from app.modules.pricing.models import PricingRule
 from app.modules.production import service as production_service
@@ -244,7 +250,29 @@ def preview_product(db, auth, data):
         if profile_record is not None
         else None
     )
-    reference = _price_result(total, rule, profile)
+    reference = None
+    pricing_detail = None
+    settlement_detail = None
+    if total is not None and rule is not None and rule.archived_at is None:
+        try:
+            parameters = parse_strategy_parameters(rule.strategy_key, rule.parameters)
+            pricing_result = PricingEngine.calculate(total, parameters, profile=profile)
+            pricing_detail = serialize_pricing_result(pricing_result)
+            if isinstance(pricing_result, AvailablePricingResult):
+                reference = pricing_result.suggested_price
+                if profile is not None:
+                    settlement = serialize_simulation_result(
+                        PricingEngine.simulate(total, reference, Decimal(0), profile)
+                    )
+                    settlement_detail = {
+                        key: settlement[key]
+                        for key in (
+                            "commission", "fixed_fee", "mandatory_percent_fee",
+                            "mandatory_fixed_fee", "total_fees", "estimated_gain",
+                        )
+                    }
+        except ValueError:
+            pass
     gain = None
     if total is None:
         reason = "Adicione materiais ou custos de produção para calcular o custo do produto."
@@ -257,14 +285,10 @@ def preview_product(db, auth, data):
             reason = "Configure as taxas da sua loja para calcular o ganho estimado por venda."
         else:
             try:
-                gain = money_text(
-                    PricingEngine.simulate(
-                        total,
-                        reference,
-                        data.discount,
-                        profile,
-                    ).settlement.estimated_gain
-                )
+                settlement_result = PricingEngine.simulate(
+                    total, reference, Decimal(0), profile
+                ).settlement
+                gain = money_text(settlement_result.estimated_gain)
                 reason = None
             except ValueError:
                 reason = "Não foi possível calcular o preço com os dados atuais. Confira os custos e a regra de preço."
@@ -280,6 +304,8 @@ def preview_product(db, auth, data):
         "reason": reason,
         "materials": material_rows,
         "production_stages": stage_rows,
+        "pricing": pricing_detail,
+        "settlement": settlement_detail,
     }
 
 

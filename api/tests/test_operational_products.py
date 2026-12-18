@@ -32,6 +32,8 @@ def test_previews_use_exact_conversion_and_do_not_write_products(catalog):
         "material_cost": "8.75", "production_cost": "4.00",
         "total_cost": "12.75", "reference_price": "17.75", "effective_price": "13.31",
         "estimated_gain": None,
+        "pricing": {"base_cost": "12.75", "strategy_key": "fixed_addition", "parameters": {"addition": "5", "rounding": "none"}, "status": "available", "reason": None, "price_before_adjustment": "17.75", "suggested_price": "17.75", "adjustment": "0.00", "details": {"rounding": "none", "fees_amount": "0", "resulting_margin_percent": "28.169014084507042253521126760563380281690140845070"}},
+        "settlement": None,
         "reason": "Configure as taxas da sua loja para calcular o ganho estimado por venda.",
         "materials": [{"material_id": data["materials"][0]["material_id"], "cost": "8.75"}],
         "production_stages": [{"production_stage_id": data["production_stages"][0]["production_stage_id"],
@@ -39,7 +41,9 @@ def test_previews_use_exact_conversion_and_do_not_write_products(catalog):
     }
     client.post("/marketplace-fee-profiles", headers=admin, json=profile_body())
     simulated = client.post("/operational/products/preview", headers=admin, json=data | {"discount": "25"})
-    assert simulated.json()["estimated_gain"] == "-4.77"
+    assert simulated.json()["estimated_gain"] == "-0.78"
+    assert simulated.json()["settlement"]["total_fees"] == "5.78"
+    assert simulated.json()["settlement"]["fixed_fee"] == "4.00"
     no_composition = data | {"materials": [], "production_stages": []}
     empty = client.post("/operational/products/preview", headers=admin, json=no_composition).json()
     assert empty["material_cost"] == empty["production_cost"] == "0.00"
@@ -275,6 +279,16 @@ def test_fixed_gain_operational_preview_recalculates_with_cost_rule_and_fee_chan
     assert initial.status_code == 200, initial.text
     assert initial.json()["total_cost"] == "12.75"
     assert initial.json()["reference_price"] == "20.83"
+    assert initial.json()["pricing"]["strategy_key"] == "fixed_gain"
+    assert initial.json()["pricing"]["parameters"]["gain"] == "2.00"
+    settlement = initial.json()["settlement"]
+    assert settlement["fixed_fee"] == "4.00"
+    assert settlement["estimated_gain"] == initial.json()["estimated_gain"]
+    assert Decimal(settlement["total_fees"]) == sum(
+        Decimal(settlement[key]) for key in (
+            "commission", "fixed_fee", "mandatory_percent_fee", "mandatory_fixed_fee"
+        )
+    )
 
     material_id = data["materials"][0]["material_id"]
     client.patch(f"/materials/{material_id}", headers=admin, json={"purchase_cost": "80.00"})
@@ -295,3 +309,19 @@ def test_fixed_gain_operational_preview_recalculates_with_cost_rule_and_fee_chan
     assert updated_profile.status_code == 200, updated_profile.text
     changed_fees = client.post("/operational/products/preview", headers=admin, json=request).json()
     assert changed_fees["reference_price"] == "23.86"
+
+
+def test_manual_margin_parameters_are_separate_from_profile_settlement(catalog):
+    client, admin, _ = catalog
+    data = composition(client, admin)
+    rule = client.post("/pricing-rules", headers=admin, json={
+        "name": "Margem manual", "strategy_key": "margin_fees",
+        "parameters": {"margin": "20", "fees": "5", "fixed_cost": "3", "fee_source": "manual"},
+    }).json()
+    result = client.post("/operational/products/preview", headers=admin, json=data | {
+        "pricing_rule_id": rule["id"],
+    }).json()
+    assert result["pricing"]["parameters"]["fees"] == "5"
+    assert result["pricing"]["parameters"]["fixed_cost"] == "3"
+    assert result["settlement"] is None
+    assert result["estimated_gain"] is None

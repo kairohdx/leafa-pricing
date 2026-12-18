@@ -7,13 +7,13 @@ import { useFormAction } from '../api/hooks'
 import { ApiError } from '../api/client'
 import type { Product } from '../pages/catalog/types'
 import { Picker, UnitField, useList, useUnits, type OperationalMaterial, type OperationalStage } from './catalog'
-import { usePreferences } from './preferences'
 import { RuleDrawer, type Rule } from './RuleEditor'
+import { usePreferences } from './preferences'
 import { configurationRows } from '../pages/trading/PricingCalculator'
 import { MaterialDrawer, StageDrawer } from './Supplies'
 import { DependencyDrawer } from './ImpactConfirm'
 import { strategyDescription, strategyFieldLabel, strategyName } from './strategies'
-import { Button, Dialog, GuardChanges, Pager, PercentageInput, QuantityInput, ResultMessage, SearchInput, SkuInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery, QueryTabs  } from './ui'
+import { Button, Dialog, GuardChanges, Pager, QuantityInput, ResultMessage, SearchInput, SkuInput, Status, TextArea, TextInput, canonicalDecimal, decimal, money, useDebounced, useQuery, QueryTabs  } from './ui'
 
 const listPath = '/operacao/produtos'
 const quantityOptions = { scale: 6, max: '9223372036854.775807', allowZero: false }
@@ -23,6 +23,26 @@ type ListedProduct = Omit<Product, 'materials' | 'production_stages'> & {
   total_cost: string | null; reference_price: string | null
 }
 type ProductDetail = Product & { material_records: OperationalMaterial[]; pricing_rule: Rule | null }
+
+function isZeroAmount(value: string) { return /^-?0(?:\.0+)?$/.test(value) }
+
+function financialResultClass(value?: string | null) {
+  if (value == null || isZeroAmount(value)) return 'op-neutral'
+  return value.startsWith('-') ? 'op-loss' : 'op-gain'
+}
+
+function summaryRuleLabel(strategy: string, label: string) {
+  if (label === 'Arredondamento comercial') return 'Ajuste comercial'
+  if (strategy === 'fixed_gain') return 'Ganho desejado'
+  if (strategy === 'fixed_addition') return 'Acréscimo fixo'
+  if (strategy === 'cost_multiplier') return 'Multiplicador'
+  if (strategy === 'markup_percent' || strategy === 'markup_fees') return 'Acréscimo'
+  if (strategy === 'target_margin') return 'Margem'
+  if (label === 'Taxas/comissões (%)') return 'Taxas manuais'
+  if (label === 'Custo adicional fixo') return 'Custo fixo'
+  if (label === 'Origem das taxas') return 'Origem'
+  return label.replace(' (%)', '')
+}
 
 export function ProductList() {
   const { api, identity } = useAuth()
@@ -189,6 +209,8 @@ type ProductPreview = {
   reason: string | null
   materials: { material_id: string; cost: string }[]
   production_stages: { production_stage_id: string; cost: string }[]
+  pricing?: { strategy_key: string; parameters: Record<string, string>; details?: Record<string, string | null> } | null
+  settlement?: { commission: string; fixed_fee: string; mandatory_percent_fee: string; mandatory_fixed_fee: string; total_fees: string; estimated_gain: string } | null
 }
 
 function newDraft(source?: ProductDetail, editing = false): Draft {
@@ -248,7 +270,7 @@ export function ProductEditor() {
 function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; editing: boolean; returnTo: string }) {
   const { api } = useAuth()
   const navigate = useNavigate()
-  const { economy, simulation } = usePreferences()
+  const { economy } = usePreferences()
   const units = useUnits()
   const [initial] = useState(() => newDraft(source, editing))
   const [draft, setDraft] = useState(initial)
@@ -264,16 +286,16 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
   const skuEdited = useRef(false)
   const skuCheckRequest = useRef(0)
   const [message, setMessage] = useState('')
-  const [discount, setDiscount] = useState(simulation.referenceDiscount)
   const [manualPreview, setManualPreview] = useState<string>()
   const [editingPreview, setEditingPreview] = useState(editing)
+  const [mobile, setMobile] = useState(() => window.matchMedia?.('(max-width: 780px)')?.matches ?? false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const form = useFormAction()
-  const normalizedDiscount = canonicalDecimal(discount, { scale: 6, max: '100' })
   const provisionalErrors = compositionErrors(draft)
   const body = productBody(draft)
-  const validBody = draft.name.trim() && normalizedDiscount != null && !Object.keys(provisionalErrors).length
-  const previewBody = validBody ? JSON.stringify({ ...body, discount: normalizedDiscount,
+  const validBody = draft.name.trim() && !Object.keys(provisionalErrors).length
+  const previewBody = validBody ? JSON.stringify({ ...body, discount: '0',
     ...(editing ? { product_id: source!.id } : {}) }) : undefined
   const debouncedBody = useDebounced(previewBody)
   const activeBody = economy && !editingPreview ? manualPreview : debouncedBody
@@ -285,6 +307,14 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
   const previewStale = Boolean(displayed && shouldPreview && !preview)
   const errors = { ...form.fields, ...validation }
   const debouncedSku = useDebounced(draft.sku, 400)
+
+  useEffect(() => {
+    if (!window.matchMedia) return
+    const media = window.matchMedia('(max-width: 780px)')
+    const update = () => { setMobile(media.matches); if (media.matches) setDetailsOpen(false) }
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
 
   function changeStep(next: number) {
     setStep(next)
@@ -316,7 +346,6 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
     }
     if (current === 3) {
       const issues: Record<string, string> = {}
-      if (normalizedDiscount == null) issues.discount = 'Informe um desconto entre 0 e 100%.'
       if (!editing && draft.rule?.archived_at) issues.pricing_rule_id = 'Selecione uma regra de preço ativa.'
       return issues
     }
@@ -437,7 +466,7 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
   const stageAmount = (id: string) => preview?.production_stages.find(row => row.production_stage_id === id)?.cost
   const selectedStrategy = draft.rule ? strategyDescription(draft.rule) : undefined
   const previewLoss = Boolean(step >= 3 && preview?.estimated_gain?.startsWith('-'))
-  const dirty = JSON.stringify(initial) !== JSON.stringify(draft) || discount !== simulation.referenceDiscount
+  const dirty = JSON.stringify(initial) !== JSON.stringify(draft)
   const hasSaveIssues = [0, 1, 2, 3].some(current => Object.keys(issuesFor(current)).length > 0)
   const canSave = Boolean(!hasSaveIssues && (!draft.sku.trim() || skuValid) && !skuChecking && !form.busy)
 
@@ -540,8 +569,6 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
             {errors.pricing_rule_id && <p className="op-error">{errors.pricing_rule_id}</p>}
             <div className="op-actions"><Button onClick={() => setPicker('rule')}>Selecionar regra de preço</Button>
               <Button onClick={() => setDrawer('rule')}>Cadastrar regra</Button></div>
-            <PercentageInput label="Desconto planejado" value={discount} onChange={value => { invalidateFrom(3); setDiscount(value) }} required error={errors.discount}
-              help="Usado para simular a promoção. O preço de referência é calculado pela regra de preço." />
           </>}
           {step === 4 && <>
             <dl className="op-metrics"><div><dt>Nome do produto</dt><dd>{draft.name || 'Não informado'}</dd></div>
@@ -579,18 +606,38 @@ function ProductWizard({ source, editing, returnTo }: { source?: ProductDetail; 
           onPick={chooseRule} onCancel={() => setPicker(undefined)}
           describe={row => row.is_default ? 'Regra padrão' : strategyName(row.strategy_key)} />}
       </div>
-      <aside className="op-panel op-stack op-wizard-summary" aria-label="Resumo de custos" aria-busy={Boolean(query.loading || previewStale)}>
-        <div className="op-cost-summary"><h2>Custo do produto</h2><strong className="op-total">{displayed?.total_cost != null ? <MoneyValue>{money(displayed.total_cost)}</MoneyValue> : '—'}</strong></div>
-        <dl className="op-metrics op-cost-breakdown">
-          <div><dt>Materiais</dt><dd>{displayed ? <MoneyValue>{money(displayed.material_cost)}</MoneyValue> : '—'}</dd></div>
-          <div><dt>Produção</dt><dd>{displayed ? <MoneyValue>{money(displayed.production_cost)}</MoneyValue> : '—'}</dd></div>
-        </dl>
-        <dl className="op-metrics"><div><dt>Preço de referência</dt><dd>{displayed?.reference_price != null ? <MoneyValue>{money(displayed.reference_price)}</MoneyValue> : '—'}</dd></div>
-          <div><dt>Preço com desconto</dt><dd>{displayed?.effective_price != null ? <MoneyValue>{money(displayed.effective_price)}</MoneyValue> : '—'}</dd></div>
-          <div><dt>Ganho estimado por unidade</dt><dd className={displayed?.estimated_gain?.startsWith('-') ? 'op-loss' : undefined}>{displayed?.estimated_gain != null ? <MoneyValue>{money(displayed.estimated_gain)}</MoneyValue> : '—'}</dd></div></dl>
+      <aside className="op-panel op-stack op-wizard-summary" aria-label="Resumo do preço" aria-busy={Boolean(query.loading || previewStale)}>
+        <h2>Resumo do preço</h2>
+        {mobile && <dl className="op-metrics op-summary-key-values">
+          <div><dt>Custo para produzir</dt><dd>{displayed?.total_cost != null ? <MoneyValue>{money(displayed.total_cost)}</MoneyValue> : '—'}</dd></div>
+          <div><dt>Quanto sobra</dt><dd className={financialResultClass(displayed?.estimated_gain)}>{displayed?.estimated_gain != null ? <MoneyValue>{money(displayed.estimated_gain)}</MoneyValue> : '—'}</dd></div>
+        </dl>}
+        <details className="op-price-details" open={!mobile || detailsOpen} onToggle={event => {
+          const open = event.currentTarget.open
+          setDetailsOpen(open)
+          if (!mobile && !open) event.currentTarget.open = true
+        }}>
+          <summary><span>{detailsOpen ? 'Ocultar detalhamento' : 'Ver detalhamento'}</span><ChevronDown aria-hidden="true" className={detailsOpen ? 'is-open' : undefined} /></summary>
+          <section><h3>Custo para produzir</h3><dl className="op-metrics">
+            <div><dt>Materiais</dt><dd>{displayed ? <MoneyValue>{money(displayed.material_cost)}</MoneyValue> : '—'}</dd></div>
+            <div><dt>Produção</dt><dd>{displayed ? <MoneyValue>{money(displayed.production_cost)}</MoneyValue> : '—'}</dd></div>
+            {!mobile && <div className="is-total"><dt>Total</dt><dd>{displayed?.total_cost != null ? <MoneyValue>{money(displayed.total_cost)}</MoneyValue> : '—'}</dd></div>}
+          </dl></section>
+          <section><h3>Como o preço é calculado</h3>{draft.rule ? <><p>{strategyName(draft.rule.strategy_key)}</p>
+            <dl className="op-metrics">{configurationRows(draft.rule).filter(({ label, value }) => !(label === 'Arredondamento comercial' && value === 'Sem ajuste comercial')).map(({ label, value, kind }) => <div key={label}><dt>{summaryRuleLabel(draft.rule!.strategy_key, label)}</dt><dd>{kind === 'money' ? <MoneyValue>{money(value)}</MoneyValue> : kind === 'number' ? decimal(value) + '×' : kind === 'percentage' ? decimal(value) + '%' : label === 'Arredondamento comercial' && value === 'Terminar em ,90' ? 'Final ,90' : label === 'Arredondamento comercial' && value === 'Terminar em ,99' ? 'Final ,99' : label === 'Origem das taxas' && value === 'Perfil comercial da empresa' ? 'Perfil comercial' : value}</dd></div>)}</dl>
+          </> : <p className="op-muted">Nenhuma regra selecionada.</p>}</section>
+          {(displayed?.settlement && !isZeroAmount(displayed.settlement.total_fees) || displayed && !displayed.settlement || !displayed) && <section className="op-fee-section"><h3>Taxas da venda</h3>{displayed?.settlement ? <dl className="op-metrics">
+            {!isZeroAmount(displayed.settlement.commission) && <div><dt>Comissão</dt><dd><MoneyValue>{money(displayed.settlement.commission)}</MoneyValue></dd></div>}
+            {!isZeroAmount(displayed.settlement.fixed_fee) && <div><dt>Tarifa fixa</dt><dd><MoneyValue>{money(displayed.settlement.fixed_fee)}</MoneyValue></dd></div>}
+            {!isZeroAmount(displayed.settlement.mandatory_percent_fee) && <div><dt>Taxa obrigatória</dt><dd><MoneyValue>{money(displayed.settlement.mandatory_percent_fee)}</MoneyValue></dd></div>}
+            {!isZeroAmount(displayed.settlement.mandatory_fixed_fee) && <div><dt>Tarifa obrigatória</dt><dd><MoneyValue>{money(displayed.settlement.mandatory_fixed_fee)}</MoneyValue></dd></div>}
+            {!isZeroAmount(displayed.settlement.total_fees) && <div className="is-total"><dt>Total</dt><dd><MoneyValue>{money(displayed.settlement.total_fees)}</MoneyValue></dd></div>}
+          </dl> : displayed ? <p className="op-muted">Taxas indisponíveis sem perfil comercial.</p> : <dl className="op-metrics op-fee-placeholder" aria-hidden="true">{['Comissão', 'Tarifa fixa', 'Taxa obrigatória', 'Tarifa obrigatória', 'Total de taxas'].map(label => <div key={label}><dt>{label}</dt><dd>—</dd></div>)}</dl>}</section>}
+        </details>
+        <div className="op-summary-result"><span>Preço sugerido</span><strong className="op-total">{displayed?.reference_price != null ? <MoneyValue>{money(displayed.reference_price)}</MoneyValue> : '—'}</strong></div>
+        {!mobile && <dl className="op-metrics op-summary-gain"><div className="is-total"><dt>Quanto sobra</dt><dd className={financialResultClass(displayed?.estimated_gain)}>{displayed?.estimated_gain != null ? <MoneyValue>{money(displayed.estimated_gain)}</MoneyValue> : '—'}</dd></div></dl>}
         <p className="op-error op-wizard-loss" aria-live="polite" aria-hidden={!previewLoss}>
-          {previewLoss
-            ? 'Com esse preço, você terá prejuízo por unidade vendida, considerando os custos e taxas informados.' : '\u00a0'}
+          {previewLoss ? 'Com esse preço, você terá prejuízo por unidade vendida, considerando os custos e taxas informados.' : '\u00a0'}
         </p>
         <div className="op-wizard-status-slot">
           <Status loading={Boolean(query.loading && !previewStale)} loadingMessage="Calculando..." error={query.error} retry={query.reload}

@@ -306,11 +306,11 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
   mount('/operacao/produtos/novo')
   await person.type(await screen.findByLabelText('Nome do produto'), 'Produto novo')
   await person.type(screen.getByLabelText('Código ou SKU (opcional)'), 'SKU-NOVO')
-  const summary = screen.getByRole('complementary', { name: 'Resumo de custos' })
-  expect(within(summary).getAllByRole('definition')).toHaveLength(5)
-  expect(within(summary).getByText('Preço de referência')).toBeInTheDocument()
-  expect(within(summary).getByText('Preço com desconto')).toBeInTheDocument()
-  expect(within(summary).getByText('Ganho estimado por unidade')).toBeInTheDocument()
+  const summary = screen.getByRole('complementary', { name: 'Resumo do preço' })
+  expect(summary.querySelector('.op-summary-key-values')).toBeNull()
+  expect(within(summary).getByText('Preço sugerido')).toBeInTheDocument()
+  expect(within(summary).queryByLabelText('Desconto planejado')).not.toBeInTheDocument()
+  expect(within(summary).getByText('Quanto sobra')).toBeInTheDocument()
   const productForm = screen.getByLabelText('Nome do produto').closest('form')
   expect(productForm).toHaveProperty('noValidate', true)
   expect(screen.getByRole('button', { name: /Etapa 1: Identificação do produto, atual/ })).toHaveAttribute('aria-current', 'step')
@@ -352,7 +352,7 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
   expect(screen.getByText('Subtotal de materiais')).toBeVisible()
   expect(screen.getByText('Subtotal de produção')).toBeVisible()
   expect(screen.getByText('Custo total do produto')).toBeVisible()
-  expect(within(summary).getAllByRole('definition')).toHaveLength(5)
+  expect(within(summary).getByText('Total')).toBeInTheDocument()
   await person.click(screen.getByRole('button', { name: 'Salvar produto' }))
   expect(await screen.findByText('Produto cadastrado com sucesso.')).toBeInTheDocument()
   const calls = fetchMock.mock.calls.filter(([path, options]) => String(path).endsWith('/operational/products') && options?.method === 'POST')
@@ -423,6 +423,7 @@ it('abre a edição com etapas acessíveis e carrega a prévia de custos do back
     ? json({ ...preview, estimated_gain: '-0.24' }) : baseline(target, init))
   mount('/operacao/produtos/p1')
   expect(await screen.findByRole('heading', { name: 'Editar produto' })).toBeVisible()
+  const summary = screen.getByRole('complementary', { name: 'Resumo do preço' })
   const reviewStep = await screen.findByRole('button', { name: /Etapa 5: Conferir produto, concluída/ })
   expect(reviewStep).toBeEnabled()
   await waitFor(() => expect(fetchMock.mock.calls.some(([path, options]) =>
@@ -432,7 +433,8 @@ it('abre a edição com etapas acessíveis e carrega a prévia de custos do back
   expect(await screen.findByRole('heading', { name: 'Conferir produto' })).toBeVisible()
   expect(screen.getByText('Código ou SKU')).toBeVisible()
   expect(screen.getAllByText('R$ 8,75').length).toBeGreaterThan(0)
-  expect(screen.getByText('Ganho estimado por unidade').parentElement?.querySelector('dd')).toHaveClass('op-loss')
+  expect(summary.querySelector('.op-summary-gain dd')).toHaveClass('op-loss')
+  expect(summary.querySelector('.op-summary-gain dd')).toHaveTextContent(/-R\$\s?0,24/)
   await person.click(screen.getByRole('button', { name: /Etapa 2: Materiais utilizados, concluída/ }))
   const quantity = screen.getByLabelText('Quantidade utilizada')
   await person.clear(quantity)
@@ -441,6 +443,21 @@ it('abre a edição com etapas acessíveis e carrega a prévia de custos do back
   await person.type(quantity, '125')
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
   expect(await screen.findByRole('heading', { name: 'Custos de produção' })).toBeVisible()
+})
+
+it('apresenta ganho positivo e resultado zero com as cores correspondentes', async () => {
+  fetchMock.mockImplementation(async (target, init) => String(target).endsWith('/operational/products/preview') && init?.method === 'POST'
+    ? json({ ...preview, estimated_gain: '0.24' }) : baseline(target, init))
+  const positive = mount('/operacao/produtos/p1')
+  const positiveSummary = await screen.findByRole('complementary', { name: 'Resumo do preço' })
+  await waitFor(() => expect(positiveSummary.querySelector('.op-summary-gain dd')).toHaveClass('op-gain'))
+  positive.unmount()
+
+  fetchMock.mockImplementation(async (target, init) => String(target).endsWith('/operational/products/preview') && init?.method === 'POST'
+    ? json({ ...preview, estimated_gain: '0.00' }) : baseline(target, init))
+  mount('/operacao/produtos/p1')
+  const zeroSummary = await screen.findByRole('complementary', { name: 'Resumo do preço' })
+  await waitFor(() => expect(zeroSummary.querySelector('.op-summary-gain dd')).toHaveClass('op-neutral'))
 })
 
 it('expande e recolhe seletores sem remover materiais ou etapas vinculados', async () => {

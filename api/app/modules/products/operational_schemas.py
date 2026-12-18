@@ -39,6 +39,8 @@ class OperationalProductCosts(Schema):
     reason: str | None
     materials: list[MaterialCostRow]
     production_stages: list[ProductionCostRow]
+    pricing: dict | None = None
+    settlement: dict | None = None
 
 
 class OperationalProductSummary(ProductSummary):
