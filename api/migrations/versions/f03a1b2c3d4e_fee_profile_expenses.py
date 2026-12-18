@@ -15,4 +15,11 @@ def upgrade():
 
 
 def downgrade():
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        bind.exec_driver_sql("LOCK TABLE marketplace_fee_profiles IN ACCESS EXCLUSIVE MODE")
+    expenses = sa.column("conditional_expenses", sa.JSON())
+    profiles = sa.table("marketplace_fee_profiles", expenses)
+    if any(value != [] for value in bind.scalars(sa.select(expenses).select_from(profiles))):
+        raise RuntimeError("Cannot drop conditional expenses while profiles have configured expenses.")
     op.drop_column("marketplace_fee_profiles", "conditional_expenses")

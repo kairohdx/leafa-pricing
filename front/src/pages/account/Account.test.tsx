@@ -23,16 +23,15 @@ beforeEach(() => {
   sessionStorage.setItem('leafa.session', JSON.stringify(token))
 })
 
-it('preserva formulário em conflito e envia apenas campos alterados da empresa', async () => {
+it('mant�m identificador somente leitura e envia apenas campos alterados da empresa', async () => {
   fetchMock.mockImplementation(async (url, options) => options?.method === 'PATCH' ? json({}, 409) : baseline(url))
   mount('/empresa')
   await userEvent.click(await screen.findByRole('button', { name: 'Editar empresa' }))
-  await userEvent.clear(screen.getByLabelText('Endereço da empresa no sistema'))
-  await userEvent.type(screen.getByLabelText('Endereço da empresa no sistema'), 'outra-empresa')
+  expect(screen.queryByLabelText('Identificador')).not.toBeInTheDocument()
+  await userEvent.clear(screen.getByLabelText('Nome da empresa'))
+  await userEvent.type(screen.getByLabelText('Nome da empresa'), 'Novo nome')
   await userEvent.click(screen.getByRole('button', { name: 'Salvar empresa' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('identificador de empresa já está em uso')
-  expect(screen.getByLabelText('Endereço da empresa no sistema')).toHaveValue('outra-empresa')
-  expect(fetchMock.mock.calls.find(([, options]) => options?.method === 'PATCH')?.[1]?.body).toBe(JSON.stringify({ slug: 'outra-empresa' }))
+  expect(fetchMock.mock.calls.find(([, options]) => options?.method === 'PATCH')?.[1]?.body).toBe(JSON.stringify({ name: 'Novo nome' }))
 })
 
 it('revalidar sessão ao voltar à aba preserva edição de perfil não salva', async () => {
@@ -52,7 +51,7 @@ it('erros de campo do cadastro são associados ao campo sem perder dados', async
   fetchMock.mockResolvedValue(json({ field_errors: [{ field: 'body.company.timezone', code: 'value_error' }] }, 422))
   mount('/cadastro')
   await userEvent.type(await screen.findByLabelText('Nome da empresa'), 'Empresa teste')
-  await userEvent.type(screen.getByLabelText('Endereço da empresa no sistema'), 'empresa-teste')
+  expect(screen.queryByLabelText('Endereço da empresa no sistema')).not.toBeInTheDocument()
   await userEvent.type(screen.getByLabelText('Nome completo'), 'Maria')
   await userEvent.type(screen.getByLabelText('Nome de usuário'), 'maria')
   await userEvent.type(screen.getByLabelText('Email', { exact: true }), 'maria@example.com')

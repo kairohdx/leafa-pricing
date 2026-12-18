@@ -117,7 +117,7 @@ export function TextArea({ label, value, onChange, help, error, ...props }: Inpu
 }
 
 type NumericProps = InputProps & Partial<DecimalOptions>
-function NumericInput({ kind, label, value, onChange, help, error, scale = 6, max, allowZero = true, ...props }: NumericProps & { kind: 'currency' | 'percentage' | 'quantity' | 'integer' }) {
+function NumericInput({ kind, label, value, onChange, help, error, scale = 6, max, allowZero = true, reserveErrorSpace, ...props }: NumericProps & { kind: 'currency' | 'percentage' | 'quantity' | 'integer' }) {
   const id = useId()
   const input = useRef<HTMLInputElement>(null)
   const clearedZero = useRef(false)
@@ -150,7 +150,7 @@ function NumericInput({ kind, label, value, onChange, help, error, scale = 6, ma
     setEditing(text)
     onChange(next)
   }
-  return <Field id={id} label={label} help={help} error={hint}><div className="op-numeric">
+  return <Field id={id} label={label} help={help} error={hint} reserveErrorSpace={reserveErrorSpace}><div className="op-numeric">
     {kind === 'currency' && <span aria-hidden="true">R$</span>}
     <input {...props} ref={input} id={id} inputMode={kind === 'integer' ? 'numeric' : 'decimal'}
       maxLength={props.maxLength ?? 60} value={editing ?? formatted} aria-invalid={Boolean(hint)}
@@ -407,7 +407,8 @@ export function QueryTabs({
 
   function selectTab(value: string) {
     const next = new URLSearchParams(params)
-    next.set(param, value)
+    if (value === defaultValue) next.delete(param)
+    else next.set(param, value)
 
     for (const key of clearParams) {
       next.delete(key)
