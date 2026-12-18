@@ -51,6 +51,12 @@ def upgrade():
 
 
 def downgrade():
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        bind.exec_driver_sql("LOCK TABLE production_stages, product_production_stages IN ACCESS EXCLUSIVE MODE")
+    if bind.execute(sa.text("SELECT 1 FROM production_stages LIMIT 1")).first():
+        raise RuntimeError("Cannot drop production tables while stages exist.")
+
     op.drop_index("ix_product_production_stages_company_product", table_name="product_production_stages")
     op.drop_index("ix_product_production_stages_production_stage_id", table_name="product_production_stages")
     op.drop_index("ix_product_production_stages_product_id", table_name="product_production_stages")

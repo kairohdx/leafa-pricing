@@ -1,16 +1,19 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Lock, get_ident
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.db.base import Base
 from app.db.models import AuditEvent, Company, User
 from app.main import create_app
-from app.modules.companies.service import set_company_active
+from app.modules.companies.service import _is_slug_unique_violation, set_company_active
 
 
 @pytest.fixture
@@ -64,10 +67,13 @@ def test_registration_email_conflict_rolls_back_everything(client):
     data["admin"]["email"] = "first@example.com"
     assert client.post("/companies", json=data).status_code == 409
     with Session(client.app.state.engine) as db:
-        assert db.scalar(select(func.count()).select_from(Company)) == 2
+        assert db.scalar(select(func.count()).select_from(Company)) == 1
         assert db.scalar(select(func.count()).select_from(User)) == 1
         assert db.scalar(select(func.count()).select_from(AuditEvent)) == 1
-        assert db.scalar(select(Company.slug).where(Company.name == "second")) is not None
+        assert db.scalar(select(Company.slug).where(Company.name == "second")) is None
+    recovered = client.post("/companies", json=payload("second"))
+    assert recovered.status_code == 201
+    assert recovered.json()["slug"] == "second"
 
 
 def test_operator_and_injected_fields_rejected(client):
@@ -139,11 +145,79 @@ def test_long_name_collision_keeps_slug_within_limit(client):
 
 
 def test_slug_unique_violation_detection_is_database_specific():
-    from sqlalchemy.exc import IntegrityError
-    from app.modules.companies.service import _is_slug_unique_violation
-
     def integrity_error(message):
         return IntegrityError("insert", {}, Exception(message))
 
     assert _is_slug_unique_violation(integrity_error("UNIQUE constraint failed: companies.slug"))
     assert not _is_slug_unique_violation(integrity_error("UNIQUE constraint failed: users.email"))
+    for name, is_slug in (("companies_slug_key", True), ("uq_companies_slug", True), ("ix_users_email", False)):
+        original = Exception("localized driver message")
+        original.diag = SimpleNamespace(constraint_name=name)
+        assert _is_slug_unique_violation(IntegrityError("insert", {}, original)) is is_slug
+
+
+def assert_concurrent_company_registration(url):
+    app = create_app(Settings(_env_file=None, app_env="test", database_url=url))
+    with TestClient(app) as client:
+        engine = app.state.engine
+        seed = client.post("/companies", json=payload("Ateliê São João", email="seed@example.com"))
+        assert seed.status_code == 201
+        assert seed.json()["slug"] == "atelie-sao-joao"
+        requests = [
+            payload("Atelie Sao Joao!", email="one@example.com"),
+            payload("ATELIÊ SÃO JOÃO", email="two@example.com"),
+            payload("Ateliê São João?", email="seed@example.com"),
+        ]
+        first_inserts = Barrier(len(requests))
+        guard = Lock()
+        connections = {}
+
+        def synchronize_first_insert(connection, _cursor, statement, _parameters, _context, _executemany):
+            if not statement.startswith("INSERT INTO companies "):
+                return
+            thread_id = get_ident()
+            with guard:
+                if thread_id in connections:
+                    return
+                connections[thread_id] = connection.connection.driver_connection
+            first_inserts.wait(timeout=10)
+
+        event.listen(engine, "before_cursor_execute", synchronize_first_insert)
+        try:
+            with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+                futures = [pool.submit(client.post, "/companies", json=data) for data in requests]
+                first, second, rejected = [future.result(timeout=20) for future in futures]
+        finally:
+            event.remove(engine, "before_cursor_execute", synchronize_first_insert)
+
+        assert len({id(connection) for connection in connections.values()}) == len(requests)
+        assert [first.status_code, second.status_code, rejected.status_code] == [201, 201, 409]
+        assert {first.json()["slug"], second.json()["slug"]} == {"atelie-sao-joao-2", "atelie-sao-joao-3"}
+
+        first_headers = login(client, "one")
+        second_headers = login(client, "two")
+        assert client.get("/companies/me", headers=first_headers).json()["id"] == first.json()["id"]
+        assert client.get("/companies/me", headers=second_headers).json()["id"] == second.json()["id"]
+        updated = client.patch("/companies/me", headers=first_headers, json={"name": "New name"})
+        assert updated.status_code == 200
+        assert updated.json()["slug"] == first.json()["slug"]
+        assert client.get("/companies/me", headers=second_headers).json()["name"] == second.json()["name"]
+
+        with Session(engine) as db:
+            assert db.scalar(select(func.count()).select_from(Company)) == 3
+            assert db.scalar(select(func.count()).select_from(User)) == 3
+            events = db.execute(select(AuditEvent.request_id, AuditEvent.company_id).where(
+                AuditEvent.action == "create", AuditEvent.entity_type == "company",
+            )).all()
+            assert {request_id: str(company_id) for request_id, company_id in events} == {
+                response.headers["x-request-id"]: response.json()["id"] for response in (seed, first, second)
+            }
+
+
+def test_sqlite_concurrent_company_registration_uses_independent_connections(tmp_path):
+    from alembic import command
+    from tests.test_migrations import migration_config
+
+    url = f"sqlite:///{(tmp_path / 'company-slug-race.db').as_posix()}"
+    command.upgrade(migration_config(url), "head")
+    assert_concurrent_company_registration(url)

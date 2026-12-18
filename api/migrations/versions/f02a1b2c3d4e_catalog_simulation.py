@@ -77,6 +77,19 @@ def upgrade():
 
 
 def downgrade():
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        bind.exec_driver_sql(
+            "LOCK TABLE marketplace_fee_profiles, marketplace_fee_bands, products, "
+            "product_production_stages IN ACCESS EXCLUSIVE MODE"
+        )
+    if bind.execute(sa.text("SELECT 1 FROM marketplace_fee_profiles LIMIT 1")).first():
+        raise RuntimeError("Cannot drop marketplace fee tables while profiles exist.")
+    if bind.execute(sa.text("SELECT 1 FROM products WHERE pricing_rule_id IS NOT NULL LIMIT 1")).first():
+        raise RuntimeError("Cannot drop product pricing rules while products reference them.")
+    if bind.execute(sa.text("SELECT 1 FROM product_production_stages WHERE quantity <> 1000000 LIMIT 1")).first():
+        raise RuntimeError("Cannot drop stage quantities while links use a quantity other than one.")
+
     op.drop_index("ix_marketplace_fee_bands_company_profile", table_name="marketplace_fee_bands")
     op.drop_index("ix_marketplace_fee_bands_profile_id", table_name="marketplace_fee_bands")
     op.drop_index("ix_marketplace_fee_bands_company_id", table_name="marketplace_fee_bands")

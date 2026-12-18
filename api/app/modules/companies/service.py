@@ -30,7 +30,7 @@ def _is_slug_unique_violation(exc: IntegrityError) -> bool:
     original = exc.orig
     diag = getattr(original, "diag", None)
     constraint = getattr(diag, "constraint_name", None)
-    if constraint == "uq_companies_slug":
+    if constraint in {"uq_companies_slug", "companies_slug_key"}:
         return True
     message = str(original).lower()
     return (
@@ -51,6 +51,11 @@ def register(db: Session, data: CompanyRegistration, request_id: str) -> Company
     values = data.company.model_dump(exclude={"slug"})
     base = _slug_base(data.company.name)
     with db.begin():
+        connection = db.connection()
+        if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+            # A SAVEPOINT issued before BEGIN is a standalone SQLite transaction.
+            # Start the outer one so admin or audit failures also roll back the company.
+            connection.exec_driver_sql("BEGIN")
         company = None
         for attempt in range(1, SLUG_MAX_ATTEMPTS + 1):
             candidate = _candidate_slug(base, attempt)

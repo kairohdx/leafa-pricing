@@ -16,10 +16,6 @@ depends_on = None
 
 def upgrade():
     bind = op.get_bind()
-    if bind.dialect.name == "sqlite":
-        # Alembic rebuilds this table in SQLite. Disable FK enforcement during
-        # the copy/drop/rename sequence, then verify all references before exit.
-        bind.exec_driver_sql("PRAGMA foreign_keys=OFF")
     duplicates = bind.execute(sa.text(
         "SELECT company_id, sku FROM products WHERE sku IS NOT NULL AND archived_at IS NULL "
         "GROUP BY company_id, sku HAVING COUNT(*) > 1 LIMIT 1"
@@ -28,8 +24,13 @@ def upgrade():
         raise RuntimeError("Cannot create active product SKU uniqueness: duplicate active SKU exists.")
 
     if bind.dialect.name == "postgresql":
+        # Older downgrades could recreate this constraint with an explicit name.
+        sku_constraint = next(
+            key["name"] for key in sa.inspect(bind).get_unique_constraints("products")
+            if key["column_names"] == ["company_id", "sku"]
+        )
         op.drop_constraint(
-            "products_company_id_sku_key",
+            sku_constraint,
             "products",
             type_="unique",
         )
@@ -44,21 +45,25 @@ def upgrade():
         postgresql_where=sa.text("sku IS NOT NULL AND archived_at IS NULL"),
     )
     op.add_column("production_stages", sa.Column("archived_at", sa.DateTime(timezone=True), nullable=True))
-    if bind.dialect.name == "sqlite":
-        violations = bind.exec_driver_sql("PRAGMA foreign_key_check").all()
-        if violations:
-            raise RuntimeError(f"Migration produced invalid foreign keys: {violations[:3]}")
-        bind.exec_driver_sql("PRAGMA foreign_keys=ON")
 
 
 def downgrade():
-    op.drop_column("production_stages", "archived_at")
-    op.drop_index("uq_products_active_company_sku", table_name="products")
-    duplicates = op.get_bind().execute(sa.text(
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        bind.exec_driver_sql("LOCK TABLE products, production_stages IN ACCESS EXCLUSIVE MODE")
+    duplicates = bind.execute(sa.text(
         "SELECT company_id, sku FROM products WHERE sku IS NOT NULL "
         "GROUP BY company_id, sku HAVING COUNT(*) > 1 LIMIT 1"
     )).first()
     if duplicates:
         raise RuntimeError("Cannot restore all-product SKU uniqueness while duplicate archived SKUs exist.")
-    with op.batch_alter_table("products") as batch:
-        batch.create_unique_constraint("uq_products_company_id_sku", ["company_id", "sku"])
+    if bind.execute(sa.text("SELECT 1 FROM production_stages WHERE archived_at IS NOT NULL LIMIT 1")).first():
+        raise RuntimeError("Cannot drop production stage archive state while archived stages exist.")
+
+    op.drop_column("production_stages", "archived_at")
+    op.drop_index("uq_products_active_company_sku", table_name="products")
+    if bind.dialect.name == "postgresql":
+        op.create_unique_constraint("products_company_id_sku_key", "products", ["company_id", "sku"])
+    else:
+        with op.batch_alter_table("products") as batch:
+            batch.create_unique_constraint("uq_products_company_id_sku", ["company_id", "sku"])
