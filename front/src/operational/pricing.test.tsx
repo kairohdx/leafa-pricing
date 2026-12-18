@@ -163,7 +163,7 @@ it('sends a typed temporary markup-with-fees override to the catalog simulation'
   const person = userEvent.setup()
   mount(false, '/?aba=personalizada')
   await person.click(await screen.findByRole('button', { name: 'Camiseta' }))
-  expect(screen.getByRole('button', { name: /Escolher outro produto/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: /Trocar produto/ })).toBeVisible()
   await person.click(await screen.findByLabelText('Usar uma regra temporária'))
   await person.selectOptions(screen.getByLabelText('Como calcular o preço'), 'markup_fees')
   await person.clear(screen.getByLabelText('Acréscimo sobre custo total (%)'))
@@ -202,6 +202,7 @@ it('sends a temporary fixed-gain goal without requiring a separate simulation ta
   const person = userEvent.setup()
   mount(false, '/?aba=personalizada')
   await person.click(await screen.findByRole('button', { name: 'Camiseta' }))
+  await person.click(await screen.findByLabelText('Qual preço preciso cobrar para atingir meu ganho'))
   await person.click(await screen.findByLabelText('Usar uma regra temporária'))
   await person.selectOptions(screen.getByLabelText('Como calcular o preço'), 'fixed_gain')
   const gain = await screen.findByLabelText('Quanto deseja ganhar por unidade? (R$)')
@@ -221,6 +222,84 @@ it('sends a temporary fixed-gain goal without requiring a separate simulation ta
       },
     }))
   })
+})
+
+it('switches objectives without losing values and sends only active objective inputs', async () => {
+  const product = { id: 'product', name: 'Camiseta', sku: 'CAM-01', pricing_rule_id: null }
+  const requests: Record<string, unknown>[] = []
+  fetchMock.mockImplementation(async (path, options) => {
+    const url = String(path)
+    if (url.endsWith('/marketplace-fee-profiles')) return json([profile])
+    if (url.includes('/products?')) return json({ items: [product], total: 1, page: 1, page_size: 10, total_pages: 1, has_next: false, has_previous: false })
+    if (url.endsWith('/products/product')) return json(product)
+    if (url.endsWith('/catalog-simulation/preview')) {
+      requests.push(JSON.parse(String(options?.body)))
+      return groupPreview('10')
+    }
+    return fallback(path)
+  })
+
+  const person = userEvent.setup()
+  mount(false, '/?aba=personalizada')
+  await person.click(await screen.findByRole('button', { name: /Camiseta.*CAM-01/ }))
+  const announced = await screen.findByLabelText('Preço anunciado')
+  const discount = screen.getByLabelText('Desconto da promoção')
+  const estimateGain = screen.getByLabelText('Quanto ganho com determinado preço')
+  const findPrice = screen.getByLabelText('Qual preço preciso cobrar para atingir meu ganho')
+  expect(estimateGain).toBeChecked()
+  expect(screen.queryByRole('textbox', { name: 'Ganho desejado' })).not.toBeInTheDocument()
+
+  await person.type(announced, '43')
+  await person.clear(discount)
+  await person.type(discount, '15')
+  await findPrice.click()
+  expect(screen.queryByLabelText('Preço anunciado')).not.toBeInTheDocument()
+  const goal = screen.getByRole('textbox', { name: 'Ganho desejado' })
+  await person.type(goal, '7')
+  await waitFor(() => expect(requests.at(-1)).toEqual(expect.objectContaining({
+    products: [{ product_id: 'product' }], target_gain: { kind: 'fixed', value: '7' }, discounts: ['15'],
+  })))
+  await waitFor(() => expect(screen.queryByText('Maior desconto mantendo o ganho desejado')).not.toBeInTheDocument())
+  expect(screen.queryByText('Maior desconto sem prejuízo')).not.toBeInTheDocument()
+
+  await estimateGain.click()
+  expect(screen.getByLabelText('Preço anunciado')).toHaveValue('43,00')
+  expect(screen.queryByRole('textbox', { name: 'Ganho desejado' })).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Desconto da promoção')).toHaveValue('15')
+  await waitFor(() => expect(requests.at(-1)).toEqual(expect.objectContaining({
+    products: [{ product_id: 'product', announced_price: '43' }], target_gain: null, discounts: ['15'],
+  })))
+  expect(await screen.findByText('Maior desconto sem prejuízo')).toBeVisible()
+  expect(screen.queryByText('Maior desconto mantendo o ganho desejado')).not.toBeInTheDocument()
+})
+
+it('keeps objective switching manual in economy mode until calculate is pressed', async () => {
+  const product = { id: 'product', name: 'Camiseta', sku: null, pricing_rule_id: null }
+  const requests: Record<string, unknown>[] = []
+  fetchMock.mockImplementation(async (path, options) => {
+    const url = String(path)
+    if (url.endsWith('/marketplace-fee-profiles')) return json([profile])
+    if (url.includes('/products?')) return json({ items: [product], total: 1, page: 1, page_size: 10, total_pages: 1, has_next: false, has_previous: false })
+    if (url.endsWith('/products/product')) return json(product)
+    if (url.endsWith('/catalog-simulation/preview')) {
+      requests.push(JSON.parse(String(options?.body)))
+      return json({ marketplace_profile_id: 'fee', items: [] })
+    }
+    return fallback(path)
+  })
+
+  const person = userEvent.setup()
+  mount(true, '/?aba=personalizada')
+  await person.type(screen.getByLabelText('Buscar produto ou SKU'), 'Camiseta')
+  await person.click(screen.getByRole('button', { name: 'Buscar' }))
+  await person.click(await screen.findByRole('button', { name: 'Camiseta' }))
+  await person.click(screen.getByLabelText('Qual preço preciso cobrar para atingir meu ganho'))
+  await person.type(screen.getByRole('textbox', { name: 'Ganho desejado' }), '5')
+  expect(requests).toHaveLength(0)
+  await person.click(screen.getByRole('button', { name: 'Calcular', exact: true }))
+  await waitFor(() => expect(requests.at(-1)).toEqual(expect.objectContaining({
+    products: [{ product_id: 'product' }], target_gain: { kind: 'fixed', value: '5' },
+  })))
 })
 
 it('keeps the custom simulation layout while a product selected by URL is loading', async () => {

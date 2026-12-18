@@ -80,9 +80,10 @@ test('agrupa consumo equivalente, aplica despesas e alterna o modo de simulaçã
   await page.screenshot({ path: testInfo.outputPath('precificacao-escura.png'), fullPage: true })
 
   await group.getByRole('link', { name: 'Simular preço' }).first().click()
+  await page.getByLabel('Qual preço preciso cobrar para atingir meu ganho').check()
   await page.getByLabel('Ganho desejado', { exact: true }).fill('4')
   await page.getByRole('button', { name: 'Calcular', exact: true }).click()
-  await expect(page.getByRole('region', { name: 'Resultado da simulação' }).getByText('Preço mínimo para anunciar')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Resultado da simulação' }).getByText('Preço mínimo anunciado')).toBeVisible()
   await page.reload()
   await expect(page.locator('.op')).toHaveAttribute('data-theme', 'dark')
   await expect(page.locator('.op')).toHaveAttribute('data-economy', 'true')
@@ -495,13 +496,22 @@ test('mantém a aba da simulação sincronizada ao selecionar produto e alternar
   await page.getByRole('button', { name: /Produto para simular/ }).click()
   await expect(page).toHaveURL(new RegExp(`produto=${product.id}.*aba=personalizada|aba=personalizada.*produto=${product.id}`))
   await expect(customTab).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByRole('heading', { name: 'Parâmetros da simulação' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Parâmetros da venda' })).toBeVisible()
   const announced = page.getByLabel('Preço anunciado')
   const discount = page.getByLabel('Desconto da promoção')
-  const goal = page.getByRole('textbox', { name: 'Ganho desejado' })
+  const findPrice = page.getByLabel('Qual preço preciso cobrar para atingir meu ganho')
   await announced.fill('47,50')
   await discount.fill('12')
+  await findPrice.check()
+  await expect(page.getByLabel('Preço anunciado')).toHaveCount(0)
+  const goal = page.getByRole('textbox', { name: 'Ganho desejado' })
   await goal.fill('8,25')
+  await page.getByLabel('Quanto ganho com determinado preço').check()
+  await expect(page.getByLabel('Preço anunciado')).toHaveValue('47,50')
+  await expect(page.getByRole('textbox', { name: 'Ganho desejado' })).toHaveCount(0)
+  await findPrice.check()
+  await expect(page.getByRole('textbox', { name: 'Ganho desejado' })).toHaveValue('8,25')
+  await page.screenshot({ path: testInfo.outputPath('simulacao-objetivo-preco.png'), fullPage: true })
 
   await listingTab.click()
   await expect(page).toHaveURL(new RegExp(`produto=${product.id}`))
@@ -511,20 +521,21 @@ test('mantém a aba da simulação sincronizada ao selecionar produto e alternar
   await customTab.click()
   await expect(page).toHaveURL(new RegExp(`produto=${product.id}.*aba=personalizada|aba=personalizada.*produto=${product.id}`))
   await expect(customTab).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByRole('heading', { name: 'Parâmetros da simulação' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Parâmetros da venda' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Produto para simular' })).toBeVisible()
-  await expect(page.getByLabel('Preço anunciado')).toHaveValue('47,50')
   await expect(page.getByLabel('Desconto da promoção')).toHaveValue('12')
   await expect(page.getByRole('textbox', { name: 'Ganho desejado' })).toHaveValue('8,25')
+  await expect(page.getByLabel('Preço anunciado')).toHaveCount(0)
 
   await listingTab.click()
   await page.getByRole('button', { name: /Produto para simular/ }).click()
   await page.getByRole('link', { name: 'Simular preço' }).click()
   await expect(page).toHaveURL(new RegExp(`produto=${product.id}.*aba=personalizada|aba=personalizada.*produto=${product.id}`))
-  await expect(page.getByRole('heading', { name: 'Parâmetros da simulação' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Parâmetros da venda' })).toBeVisible()
+  await expect(page.getByLabel('Quanto ganho com determinado preço')).toBeChecked()
   await expect(page.getByLabel('Preço anunciado')).toHaveValue('')
   await expect(page.getByLabel('Desconto da promoção')).toHaveValue('25')
-  await expect(page.getByRole('textbox', { name: 'Ganho desejado' })).toHaveValue('')
+  await expect(page.getByRole('textbox', { name: 'Ganho desejado' })).toHaveCount(0)
 })
 
 test('preserva a simulação personalizada durante recálculos lentos nos temas e larguras operacionais', async ({ page, request }, testInfo) => {
@@ -554,7 +565,7 @@ test('preserva a simulação personalizada durante recálculos lentos nos temas 
   await page.goto('/operacao/configuracoes?aba=aparencia')
   await page.getByRole('radio', { name: 'Escuro', exact: true }).check()
   await expect(page.locator('.op')).toHaveAttribute('data-theme', 'dark')
-  await page.goto(`/operacao/precificacao?produto=${product.id}`)
+  await page.goto(`/operacao/precificacao?aba=personalizada&produto=${product.id}`)
 
   const delayedDiscounts: string[] = []
   const requestedDiscounts: string[] = []
@@ -622,7 +633,7 @@ test('preserva a simulação personalizada durante recálculos lentos nos temas 
 
   await page.goto('/operacao/configuracoes?aba=desempenho')
   await page.getByRole('checkbox', { name: 'Modo econômico' }).check()
-  await page.goto(`/operacao/precificacao?produto=${product.id}`)
+  await page.goto(`/operacao/precificacao?aba=personalizada&produto=${product.id}`)
   await expect(page.locator('.op')).toHaveAttribute('data-economy', 'true')
   const economicalDiscount = page.getByLabel('Desconto da promoção')
   const requestCount = requestedDiscounts.length
@@ -640,7 +651,7 @@ test('preserva a simulação personalizada durante recálculos lentos nos temas 
 
   await page.goto('/operacao/configuracoes?aba=aparencia')
   await page.getByRole('radio', { name: 'Claro', exact: true }).check()
-  await page.goto(`/operacao/precificacao?produto=${product.id}`)
+  await page.goto(`/operacao/precificacao?aba=personalizada&produto=${product.id}`)
   await expect(page.locator('.op')).toHaveAttribute('data-theme', 'light')
   const lightDiscount = page.getByLabel('Desconto da promoção')
   await lightDiscount.fill('20')
@@ -649,7 +660,7 @@ test('preserva a simulação personalizada durante recálculos lentos nos temas 
   expect(await panel.locator('.op-loading-spinner').evaluate(element => getComputedStyle(element).color)).toBe('rgb(4, 120, 87)')
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe('rgb(244, 246, 249)')
   await expect(panel).toHaveAttribute('aria-busy', 'false', { timeout: 5000 })
-  await expect(page.getByRole('region', { name: 'Resumo do produto' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Produto selecionado' })).toBeVisible()
   await page.route('**/api/operational/products/preview', async route => {
     await new Promise(resolve => setTimeout(resolve, 700))
     await route.continue()
@@ -685,7 +696,7 @@ test('preserva a simulação personalizada durante recálculos lentos nos temas 
   }
   await page.goto('/operacao/configuracoes?aba=aparencia')
   await page.getByRole('radio', { name: 'Claro', exact: true }).check()
-  await page.goto(`/operacao/precificacao?produto=${product.id}`)
+  await page.goto(`/operacao/precificacao?aba=personalizada&produto=${product.id}`)
   if (testInfo.project.name === 'desktop') {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))

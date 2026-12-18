@@ -344,6 +344,7 @@ function ProductPicker({ onPick }: { onPick: (product: ProductChoice) => void })
 }
 
 type CustomPricingDraft = {
+  objective: 'estimate_gain' | 'find_price'
   announced: string
   discount: string
   goal: string
@@ -418,6 +419,7 @@ function CustomPricing({ product, profile, onChooseAnother }: {
 }) {
   const { economy, simulation } = usePreferences()
   const empty: CustomPricingDraft = {
+    objective: 'estimate_gain',
     announced: '',
     discount: simulation.referenceDiscount,
     goal: '',
@@ -432,16 +434,17 @@ function CustomPricing({ product, profile, onChooseAnother }: {
   useEffect(() => { writeCustomDraft(product.id, draft, explicit) }, [product.id, draft, explicit])
   const change = <K extends keyof typeof draft>(key: K, value: typeof draft[K]) => setDraft(current => ({ ...current, [key]: value }))
   const options = profile?.conditional_expenses || []
+  const estimatingGain = draft.objective === 'estimate_gain'
   const discount = percent(draft.discount)
   const announced = draft.announced ? canonicalDecimal(draft.announced, { scale: 2, allowZero: true }) : ''
   const target = draft.goal ? canonicalDecimal(draft.goal, { scale: draft.kind === 'fixed' ? 2 : 6, max: '1000000000000', allowZero: true }) : ''
   const ruleErrors = draft.override ? configurationErrors(draft.rule) : {}
   const validRule = !Object.keys(ruleErrors).length
-  const valid = discount !== null && announced !== null && target !== null && validRule
+  const valid = discount !== null && (estimatingGain ? announced !== null : target !== null) && validRule
   const request = valid ? JSON.stringify({
-    products: [{ product_id: product.id, ...(announced ? { announced_price: announced } : {}) }],
+    products: [{ product_id: product.id, ...(estimatingGain && announced ? { announced_price: announced } : {}) }],
     discounts: [discount], promotion_discount_percent: discount,
-    target_gain: target ? { kind: draft.kind, value: target } : null,
+    target_gain: !estimatingGain && target ? { kind: draft.kind, value: target } : null,
     pricing_override: draft.override ? draft.rule : null,
     applied_expenses: options.filter(expense => draft.names.includes(expense.name)),
   }) : ''
@@ -467,62 +470,71 @@ function CustomPricing({ product, profile, onChooseAnother }: {
     : gain && !hasAmount(gain) ? 'A venda cobre os custos e taxas considerados, sem ganho.' : undefined
 
   return <>
-    <section className="op-panel op-custom-summary" aria-label="Resumo do produto">
+    <section className="op-panel op-custom-summary" aria-label="Produto selecionado">
       <div><h2>{product.name}</h2><p>{product.sku ? 'SKU · ' + product.sku : 'Sem SKU informado'}</p></div>
       <dl><div><dt>Custo do produto</dt><dd>{item?.costs?.total_cost != null ? <MoneyValue>{money(item.costs.total_cost)}</MoneyValue> : '—'}</dd></div>
         <div><dt>Preço de referência</dt><dd>{item?.reference_price != null ? <MoneyValue>{money(item.reference_price)}</MoneyValue> : '—'}</dd></div></dl>
+      <Button tone="tertiary" className="op-compact-action" onClick={onChooseAnother}><Search size={14} aria-hidden="true" />Trocar produto</Button>
     </section>
+    <fieldset className="op-custom-objective" aria-labelledby="op-custom-objective-title">
+      <legend id="op-custom-objective-title">O que você quer descobrir?</legend>
+      <label><input type="radio" name={'pricing-objective-' + product.id} checked={estimatingGain} onChange={() => change('objective', 'estimate_gain')} />Quanto ganho com determinado preço</label>
+      <label><input type="radio" name={'pricing-objective-' + product.id} checked={!estimatingGain} onChange={() => change('objective', 'find_price')} />Qual preço preciso cobrar para atingir meu ganho</label>
+    </fieldset>
     <div className="op-custom-layout">
     <form className="op-panel op-custom-form" onSubmit={event => { event.preventDefault(); if (request) { setExplicit(request); if (request === applied) result.reload() } }}>
-      <div className="op-custom-form-heading"><h2>Parâmetros da simulação</h2>
-        <Button tone="tertiary" className="op-compact-action" onClick={onChooseAnother}>
-          <Search size={14} aria-hidden="true" />Escolher outro produto
-        </Button>
-      </div>
-      <p className="op-muted op-custom-form-description">Regra de preço · {rule.data?.name || (product.pricing_rule_id ? 'Carregando regra...' : 'Nenhuma selecionada')}</p>
-      <div className="op-grid op-simulation-fields">
-        <CurrencyInput label="Preço anunciado" value={draft.announced} onChange={value => change('announced', value)} help="Preço temporário. Se vazio, a regra define o preço." />
+      <h2>Parâmetros da venda</h2>
+      {estimatingGain
+        ? <CurrencyInput label="Preço anunciado" value={draft.announced} onChange={value => change('announced', value)} help="Preço temporário. Se vazio, a regra define o preço." />
+        : <div className="op-grid op-simulation-fields">
+          <SelectInput label="Tipo de ganho desejado" value={draft.kind} onChange={kind => {
+            if (kind === 'fixed' || kind === 'markup_percent') change('kind', kind)
+          }}>
+            <option value="fixed">Ganho fixo</option><option value="markup_percent">Percentual de acréscimo sobre o custo</option>
+          </SelectInput>
+          {draft.kind === 'fixed' ? <CurrencyInput label="Ganho desejado" value={draft.goal} onChange={value => change('goal', value)} />
+            : <PercentageInput label="Ganho desejado" value={draft.goal} max="1000000000000" onChange={value => change('goal', value)} />}
+        </div>}
+      <div className="op-custom-shared-fields">
         <PercentageInput label="Desconto da promoção" value={draft.discount} onChange={value => change('discount', value)} error={discount === null ? 'Informe um desconto de 0% a 100%.' : undefined} />
-        <SelectInput label="Tipo de ganho desejado" value={draft.kind} onChange={kind => {
-          if (kind === 'fixed' || kind === 'markup_percent') setDraft(current => ({ ...current, kind, goal: '' }))
-        }}>
-          <option value="fixed">Ganho fixo</option><option value="markup_percent">Percentual de acréscimo sobre o custo</option>
-        </SelectInput>
-        {draft.kind === 'fixed' ? <CurrencyInput label="Ganho desejado" value={draft.goal} onChange={value => change('goal', value)} />
-          : <PercentageInput label="Ganho desejado" value={draft.goal} max="1000000000000" onChange={value => change('goal', value)} />}
+        <ExpenseChoices options={options} names={draft.names} setNames={value => change('names', value)} />
+        <div className="op-custom-rule">
+          <label className="op-checkbox"><input type="checkbox" checked={draft.override} onChange={event => change('override', event.target.checked)} />Usar uma regra temporária</label>
+          <p className="op-muted op-custom-form-description">Regra de preço · {rule.data?.name || (product.pricing_rule_id ? 'Carregando regra...' : 'Nenhuma selecionada')}</p>
+          {draft.override && <RuleFields value={draft.rule} errors={ruleErrors} onChange={value => change('rule', value)} />}
+        </div>
       </div>
-      <ExpenseChoices options={options} names={draft.names} setNames={value => change('names', value)} />
-      <label className="op-checkbox"><input type="checkbox" checked={draft.override} onChange={event => change('override', event.target.checked)} />Usar uma regra temporária</label>
-      {draft.override && <RuleFields value={draft.rule} errors={ruleErrors} onChange={value => change('rule', value)} />}
       <div className="op-actions"><Button tone="primary" type="submit" disabled={!valid}>Calcular</Button>
         <Button tone="secondary" onClick={() => { setDraft(empty); setExplicit('') }}>Restaurar valores</Button></div>
     </form>
     <section className="op-panel op-custom-result" aria-label="Resultado da simulação" aria-busy={Boolean(result.loading)}>
-      <h2>Resultado da simulação</h2>
+      <h2>{estimatingGain ? 'Resultado da venda' : 'Preço para atingir seu ganho'}</h2>
       <ResultState state={resultState} message={resultMessage} retry={result.reload} />
-      <dl className="op-result-primary">
-        <div><dt>Ganho estimado por unidade</dt><dd className="op-result-highlight"><Gain value={gain ?? null} /></dd></div>
+      {estimatingGain ? <dl className="op-result-primary">
+        <div><dt>Ganho ou prejuízo estimado</dt><dd className="op-result-highlight"><Gain value={gain ?? null} /></dd></div>
+        <div><dt>Preço após desconto</dt><dd className="op-result-highlight">{settlement?.effective_price != null ? <MoneyValue>{money(settlement.effective_price)}</MoneyValue> : '—'}</dd></div>
         <div><dt>Preço anunciado</dt><dd className="op-result-highlight">{item?.announced_price_used != null
           ? <><MoneyValue>{money(item.announced_price_used)}</MoneyValue>{item.announced_price_used !== item.reference_price && <CopyPrice value={item.announced_price_used} />}</>
           : '—'}</dd></div>
-        <div><dt>Preço após desconto</dt><dd className="op-result-highlight">{settlement?.effective_price != null ? <MoneyValue>{money(settlement.effective_price)}</MoneyValue> : '—'}</dd></div>
-        <div><dt>Preço mínimo para anunciar</dt><dd className="op-result-highlight">{item?.recommendation?.announced_price
+        <div><dt>Taxas e despesas</dt><dd className="op-result-highlight">{settlement ? <MoneyValue>{money(settlement.total_fees_with_conditional_expenses ?? settlement.total_fees)}</MoneyValue> : '—'}</dd></div>
+      </dl> : <dl className="op-result-primary">
+        <div><dt>Preço mínimo anunciado</dt><dd className="op-result-highlight">{item?.recommendation?.announced_price
           ? <><MoneyValue>{money(item.recommendation.announced_price)}</MoneyValue><CopyPrice value={item.recommendation.announced_price} /></>
           : item?.recommendation ? 'Nenhum preço viável' : item ? 'Não calculado' : '—'}</dd></div>
-      </dl>
-      {gainMessage && <p className="op-result-status">{gainMessage}</p>}
+        <div><dt>Ganho estimado neste preço</dt><dd className="op-result-highlight"><Gain value={item?.recommendation?.promotion?.gain_after_all_conditional_expenses ?? null} /></dd></div>
+      </dl>}
+      {estimatingGain && gainMessage && <p className="op-result-status">{gainMessage}</p>}
       {item && !settlement && <p className="op-notice op-result-status" role="status">{item.reason
         || (!result.data?.marketplace_profile_id ? withoutFees
           : !product.pricing_rule_id && !item.announced_price_used ? withoutRule : unavailable)}</p>}
       {item && !settlement && !result.data?.marketplace_profile_id && <Link to="/operacao/configuracoes?aba=taxas">Configurar taxas de venda</Link>}
       <dl className="op-result-details">
-        <div><dt>Taxas e despesas da venda</dt><dd>{settlement ? <MoneyValue>{money(settlement.total_fees_with_conditional_expenses ?? settlement.total_fees)}</MoneyValue> : '—'}</dd></div>
-        <div><dt>Desconto aplicado</dt><dd>{settlement ? percentage(settlement.discount_percent) : '—'}</dd></div>
-        {item?.recommendation?.promotion && <div><dt>Ganho estimado com o preço mínimo</dt><dd><Gain value={item.recommendation.promotion.gain_after_all_conditional_expenses} /></dd></div>}
+        {!estimatingGain && <div><dt>Ganho desejado calculado</dt><dd>{item?.recommendation?.target_gain != null ? <MoneyValue>{money(item.recommendation.target_gain)}</MoneyValue> : '—'}</dd></div>}
+        {estimatingGain && <div><dt>Desconto aplicado</dt><dd>{settlement ? percentage(settlement.discount_percent) : '—'}</dd></div>}
       </dl>
-      {settlement && <SettlementDetails settlement={settlement} totalCost={item?.costs?.total_cost} showGainHelp={false} />}
-      {item?.recommendation?.promotion && <SettlementDetails settlement={item.recommendation.promotion} title="Entender o cálculo do preço mínimo" totalCost={item.costs?.total_cost} showGainHelp={false} />}
-      {item && <DiscountLimits item={item} />}
+      {estimatingGain && settlement && <SettlementDetails settlement={settlement} totalCost={item?.costs?.total_cost} showGainHelp={false} />}
+      {!estimatingGain && item?.recommendation?.promotion && <SettlementDetails settlement={item.recommendation.promotion} title="Detalhamento do preço recomendado" totalCost={item.costs?.total_cost} showGainHelp={false} />}
+      {estimatingGain && item?.discount_limits?.break_even && <div className="op-limits"><p><strong>Maior desconto sem prejuízo</strong><span>{item.discount_limits.break_even.maximum_discount_percent !== null ? truncatedPercentage(item.discount_limits.break_even.maximum_discount_percent) : 'Nenhum desconto viável'}</span></p></div>}
     </section>
     </div>
   </>
