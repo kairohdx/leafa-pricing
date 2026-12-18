@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from '../auth/AuthProvider'
 import { MoneyValue } from '../components/MoneyValue'
 import { OperationalHome, OperationalLayout, ThemeSelect } from './OperationalLayout'
+import { UnitField } from './catalog'
 import { ProductEditor, ProductList } from './Products'
 import { Settings } from './Settings'
 import { Supplies } from './Supplies'
@@ -84,6 +85,13 @@ beforeEach(() => {
 })
 
 describe('inputs operacionais', () => {
+  it('mostra a unidade como texto quando existe apenas uma unidade compatível', () => {
+    render(<UnitField label="Unidade de consumo: Etiqueta" units={[{ id: '1', code: 'un', name: 'Unidade', symbol: 'un', dimension_id: 'quantity' }]}
+      value="un" baseCode="un" showSingleAsText onChange={vi.fn()} />)
+    expect(screen.getByText('un')).toBeVisible()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+  })
+
   it('mantém símbolo, sinal e quantia monetária na mesma unidade de texto', () => {
     expect(money('12.00')).toBe('R$\u00a012,00')
     expect(money('-12.00')).toBe('-R$\u00a012,00')
@@ -331,9 +339,9 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
   await screen.findByText('Material salvo e adicionado ao produto.')
   expect(trigger).toHaveFocus()
   expect(screen.queryByRole('option', { name: 'Metro (m)' })).not.toBeInTheDocument()
-  await person.selectOptions(screen.getByLabelText('Unidade de consumo'), 'g')
-  expect(screen.getByLabelText('Quantidade utilizada')).toHaveValue('')
-  await person.type(screen.getByLabelText('Quantidade utilizada'), '125')
+  await person.selectOptions(screen.getByLabelText(/^Unidade de consumo/), 'g')
+  expect(screen.getByLabelText(/^Quantidade utilizada/)).toHaveValue('')
+  await person.type(screen.getByLabelText(/^Quantidade utilizada/), '125')
   await waitFor(() => expect(fetchMock.mock.calls.some(([path, options]) =>
     String(path).endsWith('/operational/products/preview') && JSON.parse(String(options?.body)).materials?.[0]?.unit_code === 'g'
     && JSON.parse(String(options?.body)).materials?.[0]?.quantity === '125')).toBe(true))
@@ -342,7 +350,7 @@ it('preserva o produto durante o drawer, converte consumo via API e salva a comp
   await person.click(screen.getByRole('button', { name: /Etapa 1: Identificação do produto, concluída/ }))
   expect(screen.getByLabelText('Nome do produto')).toHaveValue('Produto novo')
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
-  expect(screen.getByLabelText('Quantidade utilizada')).toHaveValue('125')
+  expect(screen.getByLabelText(/^Quantidade utilizada/)).toHaveValue('125')
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
   await person.click(screen.getByRole('button', { name: 'Não tenho custos de produção' }))
   await person.click(screen.getByRole('button', { name: 'Selecionar regra de preço' }))
@@ -436,7 +444,7 @@ it('abre a edição com etapas acessíveis e carrega a prévia de custos do back
   expect(summary.querySelector('.op-summary-gain dd')).toHaveClass('op-loss')
   expect(summary.querySelector('.op-summary-gain dd')).toHaveTextContent(/-R\$\s?0,24/)
   await person.click(screen.getByRole('button', { name: /Etapa 2: Materiais utilizados, concluída/ }))
-  const quantity = screen.getByLabelText('Quantidade utilizada')
+  const quantity = screen.getByLabelText(/^Quantidade utilizada/)
   await person.clear(quantity)
   expect(screen.getByRole('button', { name: /Etapa 1: Identificação do produto, concluída/ })).toHaveClass('op-step-complete')
   expect(screen.getByRole('button', { name: /Etapa 3: Custos de produção, concluída/ })).not.toBeDisabled()
@@ -460,31 +468,66 @@ it('apresenta ganho positivo e resultado zero com as cores correspondentes', asy
   await waitFor(() => expect(zeroSummary.querySelector('.op-summary-gain dd')).toHaveClass('op-neutral'))
 })
 
-it('expande e recolhe seletores sem remover materiais ou etapas vinculados', async () => {
+it('seleciona materiais e etapas no popover sem duplicidade e fecha com Escape ou conclusao', async () => {
   const person = userEvent.setup()
+  const materials = [material, { ...material, id: 'm2', name: 'Pigmento' }, ...Array.from({ length: 19 }, (_, index) => ({
+    ...material, id: 'm' + (index + 3), name: 'Material ' + (index + 3),
+  }))]
+  fetchMock.mockImplementation(async (target, init) => {
+    if (String(target).includes('/operational/materials?')) {
+      const query = new URL(String(target), 'http://localhost').searchParams
+      const search = (query.get('search') ?? '').toLocaleLowerCase()
+      const filtered = materials.filter(row => row.name.toLocaleLowerCase().includes(search))
+      const pageNumber = Number(query.get('page') ?? 1)
+      const pageSize = Number(query.get('page_size') ?? 20)
+      const start = (pageNumber - 1) * pageSize
+      return json({ items: filtered.slice(start, start + pageSize), total: filtered.length, page: pageNumber, page_size: pageSize,
+        total_pages: Math.ceil(filtered.length / pageSize), has_previous: pageNumber > 1, has_next: start + pageSize < filtered.length })
+    }
+    return baseline(target, init)
+  })
   mount('/operacao/produtos/novo')
   await person.type(await screen.findByLabelText('Nome do produto'), 'Produto com seleções')
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
 
-  const addMaterials = screen.getByRole('button', { name: /Adicionar materiais/ })
-  await person.click(addMaterials)
-  const materialPicker = screen.getByRole('region', { name: 'Materiais disponíveis' })
-  expect(within(materialPicker).queryByRole('button', { name: 'Cancelar seleção' })).not.toBeInTheDocument()
+  const materialToggle = screen.getByRole('button', { name: 'Buscar e adicionar material' })
+  vi.spyOn(materialToggle, 'getBoundingClientRect').mockReturnValue(new DOMRect(120, 180, 220, 40))
+  await person.click(materialToggle)
+  const materialPicker = await screen.findByRole('region', { name: 'Materiais dispon\u00edveis' })
+  await waitFor(() => expect(within(materialPicker).getByLabelText('Buscar pelo nome')).toHaveFocus())
   await person.click(within(materialPicker).getByRole('button', { name: /Resina/ }))
-  await person.click(screen.getByRole('button', { name: /Ocultar materiais/ }))
-  expect(screen.getByRole('heading', { name: 'Resina' })).toBeVisible()
-  expect(screen.queryByRole('region', { name: 'Materiais disponíveis' })).not.toBeInTheDocument()
+  expect(within(materialPicker).getByRole('button', { name: /Resina/ })).toBeDisabled()
+  expect(within(materialPicker).getByRole('button', { name: /Resina/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('rowheader', { name: 'Resina' })).toBeVisible()
+  await person.click(within(materialPicker).getByRole('button', { name: /Pigmento/ }))
+  expect(screen.getByRole('rowheader', { name: 'Pigmento' })).toBeVisible()
+  expect(within(materialPicker).getByRole('button', { name: /Pigmento/ })).toBeDisabled()
+  await person.click(within(materialPicker).getByRole('button', { name: /Próxima página/ }))
+  await person.click(await within(materialPicker).findByRole('button', { name: /Material 21/ }))
+  expect(screen.getByRole('rowheader', { name: 'Material 21' })).toBeVisible()
+  const materialSearch = within(materialPicker).getByLabelText('Buscar pelo nome')
+  await person.type(materialSearch, 'Resina')
+  await person.click(within(materialPicker).getByRole('button', { name: 'Buscar' }))
+  expect(await within(materialPicker).findByRole('button', { name: /Resina/ })).toBeDisabled()
+  await person.click(within(materialPicker).getByRole('button', { name: 'Concluir seleção' }))
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Materiais dispon\u00edveis' })).not.toBeInTheDocument())
+  expect(materialToggle).toHaveFocus()
 
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
-  const addStages = screen.getByRole('button', { name: /Adicionar etapas de produção/ })
-  await person.click(addStages)
-  const stagePicker = screen.getByRole('region', { name: 'Etapas de produção disponíveis' })
+  const stageToggle = screen.getByRole('button', { name: 'Buscar e adicionar etapa' })
+  await person.click(stageToggle)
+  const stagePicker = await screen.findByRole('region', { name: 'Etapas de produ\u00e7\u00e3o dispon\u00edveis' })
   await person.click(within(stagePicker).getByRole('button', { name: /Corte/ }))
-  await person.click(screen.getByRole('button', { name: /Ocultar etapas de produção/ }))
-  expect(screen.getByRole('heading', { name: 'Corte' })).toBeVisible()
-  expect(screen.queryByRole('region', { name: 'Etapas de produção disponíveis' })).not.toBeInTheDocument()
+  expect(screen.getByRole('rowheader', { name: 'Corte' })).toBeVisible()
+  expect(stagePicker).toBeInTheDocument()
+  await person.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Etapas de produ\u00e7\u00e3o dispon\u00edveis' })).not.toBeInTheDocument())
+  expect(stageToggle).toHaveFocus()
+  await person.click(stageToggle)
+  await screen.findByRole('region', { name: 'Etapas de produ\u00e7\u00e3o dispon\u00edveis' })
+  await person.click(screen.getByRole('heading', { name: 'Custos de produ\u00e7\u00e3o' }))
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Etapas de produ\u00e7\u00e3o dispon\u00edveis' })).not.toBeInTheDocument())
 })
-
 it('mostra a mensagem no campo inválido sem tooltip nativo e bloqueia o avanço', async () => {
   const person = userEvent.setup()
   mount('/operacao/produtos/novo')
@@ -530,13 +573,13 @@ it('mantém a composição ao duplicar, limpa o SKU e protege a saída', async (
   expect(screen.getByLabelText('Código ou SKU (opcional)')).toHaveValue('')
   await person.type(screen.getByLabelText('Código ou SKU (opcional)'), 'COPIA')
   await person.click(screen.getByRole('button', { name: 'Continuar' }))
-  await waitFor(() => expect(screen.getByLabelText('Quantidade utilizada')).toBeInTheDocument())
-  expect(screen.getByLabelText('Quantidade utilizada')).toHaveValue('125')
-  expect(screen.getByLabelText('Unidade de consumo')).toHaveValue('g')
+  await waitFor(() => expect(screen.getByLabelText(/^Quantidade utilizada/)).toBeInTheDocument())
+  expect(screen.getByLabelText(/^Quantidade utilizada/)).toHaveValue('125')
+  expect(screen.getByLabelText(/^Unidade de consumo/)).toHaveValue('g')
   await person.click(screen.getByRole('link', { name: 'Cancelar' }))
   const confirmation = await screen.findByRole('dialog', { name: 'Alterações não salvas' })
   await person.click(within(confirmation).getByRole('button', { name: 'Continuar editando' }))
-  expect(screen.getByLabelText('Quantidade utilizada')).toHaveValue('125')
+  expect(screen.getByLabelText(/^Quantidade utilizada/)).toHaveValue('125')
   await person.click(screen.getByRole('link', { name: 'Cancelar' }))
   await person.click(within(screen.getByRole('dialog', { name: 'Alterações não salvas' })).getByRole('button', { name: 'Sair sem salvar' }))
   expect(await screen.findByRole('heading', { name: 'Meus produtos' })).toBeInTheDocument()
