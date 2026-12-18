@@ -15,17 +15,18 @@ Timezone = Annotated[str, Field(min_length=1, max_length=64), AfterValidator(val
 
 class CompanyCreate(Schema):
     name: Name
-    slug: Annotated[str, Field(min_length=1, max_length=60, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")]
+    # Accepted for older clients; registration always derives the stored slug from name.
+    slug: Annotated[str, Field(min_length=1, max_length=60, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")] | None = None
     currency: Currency = "BRL"
     timezone: Timezone = "America/Sao_Paulo"
 
 class CompanyUpdate(Patch):
     name: Name | None = None
-    slug: Annotated[str, Field(min_length=1, max_length=60, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")] | None = None
     currency: Currency | None = None
     timezone: Timezone | None = None
 
 class CompanyRead(CompanyCreate, Read):
+    slug: Annotated[str, Field(min_length=1, max_length=60, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")]
     is_active: bool
 
 

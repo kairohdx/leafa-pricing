@@ -1,4 +1,4 @@
-# Empresas — primeiro CRUD
+﻿# Empresas — primeiro CRUD
 
 Implementado em `modules/companies/router.py` (HTTP) e `service.py` (casos de uso). Não requer nova migração: usa as tabelas existentes.
 
@@ -12,7 +12,7 @@ Cadastro retorna 201 e a empresa criada. Depois, faça login em `/auth/login` co
 
 ```json
 {
-  "company": {"name": "Minha Empresa", "slug": "minha-empresa"},
+  "company": {"name": "Minha Empresa"},
   "admin": {
     "username": "admin",
     "name": "Administrador",
@@ -22,9 +22,9 @@ Cadastro retorna 201 e a empresa criada. Depois, faça login em `/auth/login` co
 }
 ```
 
-O papel do primeiro usuário é sempre `admin` e ambos os registros começam ativos. O cliente não pode fornecer IDs, papel, hash ou ativação. Slug único e email globalmente único são garantidos pelo banco. Conflitos retornam 409 e desfazem a transação inteira, inclusive empresa, usuário e auditoria.
+O papel do primeiro usuário é sempre `admin` e ambos os registros começam ativos. O cliente não pode fornecer IDs, papel, hash ou ativação. O backend gera o slug a partir do nome: normaliza acentos, converte caracteres não alfanuméricos em hífens, limita a base a 60 caracteres e usa `empresa` se a base ficar vazia. Se já existir, tenta sufixos sequenciais `-2`, `-3` e assim por diante, em até 100 tentativas, respeitando 60 caracteres no total. A constraint única do banco é a garantia final, inclusive sob concorrência; somente conflito nessa constraint provoca nova tentativa. Um campo `slug` legado válido pode continuar no POST, mas é ignorado. Falha de email ou outra integridade desfaz a transação inteira, inclusive empresa, usuário e auditoria.
 
-O PATCH aceita nome, slug, moeda e fuso. Campos omitidos são preservados; nulos em campos obrigatórios e propriedades desconhecidas são rejeitados. Atualização sem mudança não cria evento. Moeda afeta a configuração da empresa: não converte valores nem altera snapshots de vendas existentes.
+O PATCH aceita nome, moeda e fuso; tentativa de alterar `slug` é rejeitada com 422. O identificador não muda quando o nome muda. Campos omitidos são preservados; nulos em campos obrigatórios e propriedades desconhecidas são rejeitados. Atualização sem mudança não cria evento. Moeda afeta a configuração da empresa: não converte valores nem altera snapshots de vendas existentes. As respostas de leitura continuam incluindo o slug.
 
 Todas as consultas de painel usam `/me`, derivando a empresa da sessão. Não há listagem global paginada, acesso por ID arbitrário ou exclusão de empresa no painel. Operador não edita. Cadastro e alterações registram auditoria na mesma transação, com request ID e campos explícitos, sem senhas/hashes.
 

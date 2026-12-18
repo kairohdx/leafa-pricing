@@ -9,7 +9,7 @@ import { CompanyFields, type CompanyDraft } from './CompanyFields'
 
 function CompanyEditor({ company, onDone, onCancel }: { company: Company; onDone: () => void; onCancel: () => void }) {
   const { api, updateIdentity } = useAuth()
-  const [initial] = useState<CompanyDraft>({ name: company.name, slug: company.slug, currency: company.currency, timezone: company.timezone })
+  const [initial] = useState<CompanyDraft>({ name: company.name, currency: company.currency, timezone: company.timezone })
   const [draft, setDraft] = useState(initial)
   const form = useFormAction()
   async function submit(event: FormEvent) {
